@@ -5,13 +5,19 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Lock, Users } from 'lucide-react';
 import { GeneralSandbox } from './sandboxes/general/GeneralSandbox';
 import { SplSandbox } from './sandboxes/spl/SplSandbox';
+import { AuthPage } from './pages/AuthPage';
+import { generalService } from './sandboxes/general/storage';
 import { applyTheme, getSavedTheme } from './services/theme';
 import './styles/themes.css';
+import './pages/AuthPage.css';
 
 type ActiveSandbox = 'general' | 'spl';
 
 export function App() {
   const [sandbox, setSandbox] = useState<ActiveSandbox>('general');
+  const [authenticated, setAuthenticated] = useState<boolean>(() =>
+    Boolean(localStorage.getItem('slixer_auth_active'))
+  );
 
   useEffect(() => {
     // Restore persisted theme & configure native Android splash screen
@@ -33,11 +39,35 @@ export function App() {
     };
   }, [sandbox]);
 
+  if (!authenticated) {
+    return (
+      <AuthPage
+        onAuthenticated={(profile) => {
+          generalService.saveProfile(profile);
+          localStorage.setItem('slixer_auth_active', profile.generalId);
+          setAuthenticated(true);
+        }}
+      />
+    );
+  }
+
   const switchSandbox = (target: ActiveSandbox) => {
     if (target === sandbox) return;
     Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     setSandbox(target);
   };
+
+  if (!authenticated) {
+    return (
+      <AuthPage
+        onAuthenticated={(profile) => {
+          generalService.saveProfile(profile);
+          localStorage.setItem('slixer_auth_active', profile.generalId);
+          setAuthenticated(true);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app-root">
