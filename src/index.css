@@ -42,8 +42,8 @@ html, body, #root {
   display: flex;
   justify-content: center;
   padding: 8px 12px;
-  background: #202225;
-  border-bottom: 1px solid #18191c;
+  background: var(--background-tertiary);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .sandbox-switcher-pills {
@@ -54,7 +54,7 @@ html, body, #root {
   max-width: 340px;
   padding: 4px;
   border-radius: 12px;
-  background: #2f3136;
+  background: var(--background-secondary);
 }
 
 .switcher-btn {

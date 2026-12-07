@@ -194,7 +194,10 @@ const DEFAULT_GLOBAL_CHAT: GlobalChatMessage[] = [
 
 export const generalService = {
   getProfile: (): GeneralUserProfile => readNs('profile', MOCK_GENERAL_ME),
-  saveProfile: (profile: GeneralUserProfile) => writeNs('profile', profile),
+  saveProfile: (profile: GeneralUserProfile) => {
+    writeNs('profile', profile);
+    window.dispatchEvent(new CustomEvent('slixer-profile-updated', { detail: profile }));
+  },
 
   getConversations: (): GeneralConversation[] => readNs('conversations', DEFAULT_CONVERSATIONS),
   saveConversations: (convs: GeneralConversation[]) => writeNs('conversations', convs),

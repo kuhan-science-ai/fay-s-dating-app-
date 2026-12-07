@@ -1,0 +1,105 @@
+/* Central Theme Definitions for SLIXER */
+
+:root,
+:root[data-theme='discord-grey'] {
+  --background-primary: #36393f;
+  --background-secondary: #2f3136;
+  --background-tertiary: #202225;
+  --surface-primary: #393c43;
+  --surface-secondary: #40444b;
+  --surface-hover: rgba(255, 255, 255, 0.08);
+  --surface-active: rgba(255, 255, 255, 0.14);
+  --composer-bg: #40444b;
+  --user-bar-bg: #292b2f;
+  --chat-header-bg: #2f3136;
+  --modal-bg: #2f3136;
+  --text-primary: #f2f3f5;
+  --text-secondary: #b9bbbe;
+  --text-muted: #8e9297;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent-primary: #5865f2;
+  --accent-text: #ffffff;
+  --rail-bg: #202225;
+  --nav-bg: #2f3136;
+  --chat-bg: #36393f;
+}
+
+:root[data-theme='amoled-black'] {
+  --background-primary: #000000;
+  --background-secondary: #08080a;
+  --background-tertiary: #000000;
+  --surface-primary: #121216;
+  --surface-secondary: #1a1a20;
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.12);
+  --composer-bg: #141418;
+  --user-bar-bg: #070709;
+  --chat-header-bg: #08080a;
+  --modal-bg: #111115;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --accent-primary: #5865f2;
+  --accent-text: #ffffff;
+  --rail-bg: #000000;
+  --nav-bg: #08080a;
+  --chat-bg: #000000;
+}
+
+:root[data-theme='light-mode'] {
+  --background-primary: #ffffff;
+  --background-secondary: #f2f3f5;
+  --background-tertiary: #e3e5e8;
+  --surface-primary: #ffffff;
+  --surface-secondary: #ebedef;
+  --surface-hover: rgba(0, 0, 0, 0.06);
+  --surface-active: rgba(0, 0, 0, 0.11);
+  --composer-bg: #ebedef;
+  --user-bar-bg: #e3e5e8;
+  --chat-header-bg: #f2f3f5;
+  --modal-bg: #ffffff;
+  --text-primary: #1e2124;
+  --text-secondary: #4f5660;
+  --text-muted: #5c6470;
+  --border-subtle: rgba(0, 0, 0, 0.12);
+  --accent-primary: #5865f2;
+  --accent-text: #ffffff;
+  --rail-bg: #e3e5e8;
+  --nav-bg: #f2f3f5;
+  --chat-bg: #ffffff;
+}
+
+:root[data-theme='gta-vi'] {
+  --background-primary: #211c70;
+  --background-secondary: rgba(27, 19, 92, 0.58);
+  --background-tertiary: #19134d;
+  --surface-primary: rgba(255, 255, 255, 0.12);
+  --surface-secondary: rgba(255, 255, 255, 0.16);
+  --surface-hover: rgba(255, 255, 255, 0.12);
+  --surface-active: rgba(255, 255, 255, 0.2);
+  --composer-bg: rgba(78, 45, 0, 0.75);
+  --user-bar-bg: rgba(77, 43, 0, 0.84);
+  --chat-header-bg: #1c1e64;
+  --modal-bg: #1c1545;
+  --text-primary: #f7f3ff;
+  --text-secondary: #d0bfdc;
+  --text-muted: #b7a8ce;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --accent-primary: #ff5ea8;
+  --accent-text: #ffffff;
+  --rail-bg: rgba(27, 19, 92, 0.52);
+  --nav-bg: linear-gradient(150deg, rgba(30, 8, 82, 0.48), rgba(88, 0, 94, 0.32), rgba(102, 46, 25, 0.25));
+  --chat-bg: linear-gradient(140deg, #20175f 0%, #4e0075 48%, #7b135f 75%, #783b17 100%);
+}
+
+/* Smooth theme transition without flickering */
+.app-root,
+.slixer-general-shell,
+.slixer-server-rail,
+.slixer-nav-panel,
+.slixer-chat-panel,
+.slixer-user-bar,
+.slixer-composer {
+  transition: background 0.22s ease, background-color 0.22s ease, color 0.22s ease, border-color 0.22s ease;
+}

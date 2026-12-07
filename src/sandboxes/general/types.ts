@@ -11,7 +11,9 @@ export interface GeneralUserProfile {
   generalId: string;
   username: string;
   displayName: string;
+  pronouns?: string;
   avatarUrl?: string | null;
+  bannerUrl?: string | null;
   iiserCampus: IiserCampus;
   department: string;
   batchYear: string;

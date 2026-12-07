@@ -1,115 +1,158 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
-  Globe,
-  MessageSquare,
+  Bell,
+  ChevronLeft,
+  Gift,
+  Hash,
+  Mail,
+  Megaphone,
   Mic,
   MicOff,
+  Palette,
   Phone,
   PhoneOff,
+  Plus,
+  Search,
   Send,
-  Shield,
-  User,
-  Users,
+  Smile,
+  UserPlus,
   Video,
   VideoOff,
   X,
 } from 'lucide-react';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
-import { MessageReplyPreview } from '../../components/MessageReplyPreview';
+import { ProfileModal } from './ProfileModal';
 import { generalService, MOCK_GENERAL_PEERS } from './storage';
-import {
+import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
+import type {
   GeneralCallSession,
   GeneralConversation,
   GeneralMessage,
-  GeneralNotificationSettings,
   GeneralUserProfile,
   GlobalChatMessage,
 } from './types';
+import './GeneralSlixer.css';
 
-type GeneralTab = 'chats' | 'global' | 'calls' | 'profile';
+type NavMode = 'dms' | 'iiser' | 'gaming' | 'clubs';
+type ActiveChat =
+  | { kind: 'dm'; id: string; title: string }
+  | { kind: 'global'; id: 'global'; title: 'Global Chat' }
+  | { kind: 'channel'; id: string; title: string };
+
+const SERVERS: Record<
+  Exclude<NavMode, 'dms'>,
+  { name: string; members: string; groups: { name: string; items: [string, 'hash' | 'megaphone'][] }[] }
+> = {
+  iiser: {
+    name: 'IISER Community',
+    members: '1,248 Members • Discoverable',
+    groups: [
+      { name: '📢 IMPORTANT', items: [['announcements', 'megaphone'], ['events', 'megaphone'], ['updates', 'hash']] },
+      { name: '💬 COMMUNITY', items: [['general', 'hash'], ['introductions', 'hash'], ['questions', 'hash']] },
+      { name: '📚 ACADEMICS', items: [['biology', 'hash'], ['chemistry', 'hash'], ['physics', 'hash'], ['mathematics', 'hash']] },
+    ],
+  },
+  gaming: {
+    name: 'Gaming Hub',
+    members: '842 Members • Discoverable',
+    groups: [{ name: '🎮 MAIN', items: [['lobby', 'hash'], ['looking-for-group', 'hash'], ['game-clips', 'hash']] }],
+  },
+  clubs: {
+    name: 'Student Clubs',
+    members: '316 Members • Discoverable',
+    groups: [{ name: '✨ CLUBS', items: [['club-lobby', 'hash'], ['events', 'hash'], ['design', 'hash']] }],
+  },
+};
 
 export const GeneralSandbox: React.FC = () => {
-  const [tab, setTab] = useState<GeneralTab>('chats');
+  const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
   const [conversations, setConversations] = useState<GeneralConversation[]>(() =>
     generalService.getConversations()
   );
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<GeneralMessage[]>([]);
+  const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
+  const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
   const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>(() =>
     generalService.getGlobalMessages()
   );
-  const [notifSettings, setNotifSettings] = useState<GeneralNotificationSettings>(() =>
-    generalService.getNotificationSettings()
-  );
+  const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>({});
   const [inputText, setInputText] = useState('');
-  const [globalInput, setGlobalInput] = useState('');
-  const [replyTo, setReplyTo] = useState<GeneralMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<{ sender: string; text: string } | null>(null);
   const [activeCall, setActiveCall] = useState<GeneralCallSession | null>(null);
-  const [viewingPeer, setViewingPeer] = useState<GeneralUserProfile | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme());
+  const [profileModal, setProfileModal] = useState<{ mode: 'self' | 'other'; user: GeneralUserProfile } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  const activeConv = conversations.find((c) => c.id === activeConvId) ?? null;
-
   useEffect(() => {
-    if (activeConvId) {
-      setMessages(generalService.getMessages(activeConvId));
-    } else {
-      setMessages([]);
+    if (activeChat?.kind === 'dm') {
+      setDmMessages(generalService.getMessages(activeChat.id));
     }
-  }, [activeConvId]);
+  }, [activeChat]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, globalMessages.length, tab, activeConvId]);
+  }, [dmMessages.length, globalMessages.length, activeChat]);
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  // Sort DMs by latest message descending (DMs only, no groups)
+  const sortedConversations = [...conversations]
+    .filter((c) => c.type === 'dm')
+    .sort((a, b) => {
+      const tA = a.lastMessage?.createdAt ?? '';
+      const tB = b.lastMessage?.createdAt ?? '';
+      return tB.localeCompare(tA);
+    });
+
+  const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputText.trim();
-    if (!trimmed || !activeConvId) return;
-    const sent = generalService.sendMessage(
-      activeConvId,
-      trimmed,
-      replyTo ? { id: replyTo.id, preview: replyTo.content } : null
-    );
-    setMessages((prev) => [...prev, sent]);
-    setConversations(generalService.getConversations());
+    if (!trimmed || !activeChat) return;
+
+    if (activeChat.kind === 'dm') {
+      const sent = generalService.sendMessage(activeChat.id, trimmed, null);
+      setDmMessages((prev) => [...prev, sent]);
+      setConversations(generalService.getConversations());
+    } else if (activeChat.kind === 'global') {
+      const sent = generalService.sendGlobalMessage(trimmed);
+      setGlobalMessages((prev) => [...prev, sent]);
+    } else {
+      const msg: GeneralMessage = {
+        id: `chan_${Date.now()}`,
+        conversationId: activeChat.id,
+        senderId: profile.generalId,
+        senderName: profile.displayName,
+        senderUsername: profile.username,
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+        replyPreview: replyTo ? `${replyTo.sender}: ${replyTo.text}` : null,
+      };
+      setChannelMessages((prev) => ({
+        ...prev,
+        [activeChat.id]: [...(prev[activeChat.id] ?? []), msg],
+      }));
+    }
     setInputText('');
     setReplyTo(null);
   };
 
-  const handleSendGlobal = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = globalInput.trim();
-    if (!trimmed) return;
-    const sent = generalService.sendGlobalMessage(trimmed);
-    setGlobalMessages((prev) => [...prev, sent]);
-    setGlobalInput('');
-  };
-
-  const startCall = (
-    conv: GeneralConversation,
-    mode: GeneralCallSession['mode']
-  ) => {
+  const startCall = (title: string, mode: GeneralCallSession['mode']) => {
     setActiveCall({
       id: `call_${Date.now()}`,
-      conversationId: conv.id,
-      title: conv.title,
+      conversationId: activeChat?.id ?? 'voice_room',
+      title,
       mode,
-      participants: [profile.displayName, ...(conv.type === 'group' ? ['Ananya Sharma', 'Rohan Verma'] : [conv.title])],
+      participants: [profile.displayName, title],
       startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isMuted: false,
       isCameraOn: mode === 'video' || mode === 'group_video',
     });
   };
 
-  // Active Call Overlay
   if (activeCall) {
     return (
       <div className="mobile-call-overlay">
         <div className="mobile-call-header">
-          <span className="sandbox-badge general">GENERAL SANDBOX • {activeCall.mode.replace('_', ' ').toUpperCase()}</span>
+          <span className="sandbox-badge general">GENERAL • {activeCall.mode.replace('_', ' ').toUpperCase()}</span>
           <h2>{activeCall.title}</h2>
           <p>Connected since {activeCall.startedAt}</p>
         </div>
@@ -151,335 +194,399 @@ export const GeneralSandbox: React.FC = () => {
     );
   }
 
-  // Full-screen Chat Thread on Mobile
-  if (tab === 'chats' && activeConv) {
-    return (
-      <div className="mobile-chat-screen">
-        <header className="mobile-chat-header">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setActiveConvId(null)}
-            aria-label="Back to conversations"
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <ProfileAvatar name={activeConv.title} size={34} />
-          <div className="mobile-chat-title">
-            <strong>{activeConv.title}</strong>
-            <small>{activeConv.subtitle}</small>
-          </div>
-          <div className="mobile-chat-actions">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() =>
-                startCall(activeConv, activeConv.type === 'group' ? 'group_voice' : 'voice')
-              }
-              aria-label="Voice call"
-            >
-              <Phone size={18} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() =>
-                startCall(activeConv, activeConv.type === 'group' ? 'group_video' : 'video')
-              }
-              aria-label="Video call"
-            >
-              <Video size={18} />
-            </button>
-          </div>
-        </header>
+  // Shared Chat View for DMs, Global Chat, and Server Channels
+  if (activeChat) {
+    const renderedMessages =
+      activeChat.kind === 'dm'
+        ? dmMessages.map((m) => ({
+            id: m.id,
+            sender: m.senderName,
+            time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+            text: m.content,
+            reply: m.replyPreview,
+          }))
+        : activeChat.kind === 'global'
+        ? globalMessages.map((gm) => ({
+            id: gm.id,
+            sender: `${gm.senderName} • ${gm.iiserCampus}`,
+            time: new Date(gm.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+            text: gm.content,
+            reply: null,
+          }))
+        : (channelMessages[activeChat.id] ?? [
+            {
+              id: 'welcome',
+              conversationId: activeChat.id,
+              senderId: 'sys',
+              senderName: 'IISER Bot',
+              senderUsername: 'bot',
+              content: `Welcome to #${activeChat.title}! Start the conversation.`,
+              createdAt: new Date().toISOString(),
+            },
+          ]).map((m) => ({
+            id: m.id,
+            sender: m.senderName,
+            time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+            text: m.content,
+            reply: m.replyPreview,
+          }));
 
-        <div className="mobile-messages-list">
-          {messages.map((m) => {
-            const isMine = m.senderId === profile.generalId;
-            return (
-              <div
+    return (
+      <div className="slixer-general-shell">
+        <section className="slixer-chat-panel">
+          <header className="slixer-chat-header">
+            <button
+              type="button"
+              className="slixer-back-btn"
+              onClick={() => setActiveChat(null)}
+              aria-label="Back"
+            >
+              <ChevronLeft size={26} />
+            </button>
+            <div
+              style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, cursor: activeChat.kind === 'dm' ? 'pointer' : 'default' }}
+              onClick={() => {
+                if (activeChat.kind === 'dm') {
+                  const peer = MOCK_GENERAL_PEERS.find((p) => p.displayName === activeChat.title) ?? MOCK_GENERAL_PEERS[0];
+                  setProfileModal({ mode: 'other', user: peer });
+                }
+              }}
+            >
+              <ProfileAvatar name={activeChat.kind === 'global' ? '#' : activeChat.title} size={40} />
+              <h2>{activeChat.kind === 'channel' ? `# ${activeChat.title}` : activeChat.title}</h2>
+            </div>
+            <div className="slixer-chat-tools">
+              <button type="button" onClick={() => startCall(activeChat.title, 'voice')} aria-label="Voice call">
+                <Phone size={20} />
+              </button>
+              <button type="button" onClick={() => startCall(activeChat.title, 'video')} aria-label="Video call">
+                <Video size={20} />
+              </button>
+              <button type="button" aria-label="Search">
+                <Search size={20} />
+              </button>
+            </div>
+          </header>
+
+          <div className="slixer-message-list">
+            {renderedMessages.map((m) => (
+              <article
                 key={m.id}
-                className={`mobile-msg-row ${isMine ? 'is-mine' : ''}`}
-                onDoubleClick={() => setReplyTo(m)}
+                className="slixer-message"
+                onDoubleClick={() => setReplyTo({ sender: m.sender, text: m.text })}
               >
-                {!isMine && <ProfileAvatar name={m.senderName} size={30} />}
-                <div className={`mobile-msg-bubble ${isMine ? 'is-mine' : ''}`}>
-                  {!isMine && (
-                    <div className="mobile-msg-sender">
-                      <strong>{m.senderName}</strong>
-                      <span>@{m.senderUsername}</span>
+                <ProfileAvatar name={m.sender} size={42} />
+                <div className="slixer-message-body">
+                  {m.reply && (
+                    <div className="slixer-reply-preview">
+                      <span>{m.reply}</span>
                     </div>
                   )}
-                  {m.replyPreview && (
-                    <MessageReplyPreview sender={m.senderName} content={m.replyPreview} />
-                  )}
-                  <p>{m.content}</p>
-                  <time>
-                    {new Date(m.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </time>
+                  <div className="slixer-message-heading">
+                    <strong>{m.sender}</strong>
+                    <time>{m.time}</time>
+                  </div>
+                  <div className="slixer-message-text">{m.text}</div>
                 </div>
-              </div>
-            );
-          })}
-          <div ref={endRef} />
-        </div>
-
-        {replyTo && (
-          <div className="mobile-reply-bar">
-            <span>Replying to {replyTo.senderName}: {replyTo.content}</span>
-            <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">
-              <X size={16} />
-            </button>
+              </article>
+            ))}
+            <div ref={endRef} />
           </div>
-        )}
 
-        <form className="mobile-composer" onSubmit={handleSendMessage}>
-          <input
-            type="text"
-            placeholder={`Message ${activeConv.title}...`}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
+          {replyTo && (
+            <div className="mobile-reply-bar">
+              <span>Replying to {replyTo.sender}: {replyTo.text}</span>
+              <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
+          <div className="slixer-composer-wrap">
+            <form className="slixer-composer" onSubmit={handleSend}>
+              <button type="button" aria-label="Attach"><Plus size={20} /></button>
+              <input
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder={`Message ${activeChat.title}`}
+                autoComplete="off"
+              />
+              <button type="button" aria-label="Gift"><Gift size={20} /></button>
+              <button type="button" aria-label="Emoji"><Smile size={20} /></button>
+              <button type="submit" aria-label="Send"><Send size={20} /></button>
+            </form>
+          </div>
+        </section>
+
+        {profileModal && (
+          <ProfileModal
+            mode={profileModal.mode}
+            profile={profileModal.user}
+            onClose={() => setProfileModal(null)}
+            onSaveSelf={(updated) => {
+              setProfile(updated);
+              generalService.saveProfile(updated);
+            }}
+            onMessagePeer={(peer) => {
+              setProfileModal(null);
+              setActiveChat({ kind: 'dm', id: 'gen_conv_dm_01', title: peer.displayName });
+            }}
+            onCallPeer={(peer) => {
+              setProfileModal(null);
+              startCall(peer.displayName, 'voice');
+            }}
           />
-          <button type="submit" disabled={!inputText.trim()} aria-label="Send message">
-            <Send size={18} />
-          </button>
-        </form>
+        )}
       </div>
     );
   }
 
+  const currentServer = navMode !== 'dms' ? SERVERS[navMode] : null;
+
   return (
-    <div className="sandbox-shell general-theme">
-      <div className="sandbox-content">
-        {tab === 'chats' && (
-          <div className="mobile-list-view">
-            <div className="section-header">
-              <h3>General Messages</h3>
-              <span className="pill">{conversations.length} active</span>
-            </div>
-            <div className="conv-list">
-              {conversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  type="button"
-                  className="conv-card"
-                  onClick={() => setActiveConvId(conv.id)}
-                >
-                  <ProfileAvatar name={conv.title} size={44} />
-                  <div className="conv-card-body">
-                    <div className="conv-card-top">
-                      <strong>{conv.title}</strong>
-                      {conv.type === 'group' && <Users size={14} className="muted-icon" />}
-                    </div>
-                    <p className="conv-preview">
-                      {conv.lastMessage?.content ?? conv.subtitle ?? 'No messages yet'}
-                    </p>
-                  </div>
-                  {conv.unreadCount > 0 && <span className="unread-badge">{conv.unreadCount}</span>}
-                </button>
-              ))}
-            </div>
+    <div className="slixer-general-shell">
+      {/* Left Vertical Server Rail */}
+      <aside className="slixer-server-rail" aria-label="Servers">
+        <button
+          type="button"
+          className={`slixer-rail-btn ${navMode === 'dms' ? 'active' : ''}`}
+          onClick={() => setNavMode('dms')}
+          aria-label="Direct Messages"
+        >
+          ●
+        </button>
+        <div className="slixer-rail-divider" />
+        <button
+          type="button"
+          className={`slixer-rail-btn srv-1 ${navMode === 'iiser' ? 'active' : ''}`}
+          onClick={() => setNavMode('iiser')}
+          aria-label="IISER Community"
+        >
+          IC
+        </button>
+        <button
+          type="button"
+          className={`slixer-rail-btn srv-2 ${navMode === 'gaming' ? 'active' : ''}`}
+          onClick={() => setNavMode('gaming')}
+          aria-label="Gaming Hub"
+        >
+          GH
+        </button>
+        <button
+          type="button"
+          className={`slixer-rail-btn srv-3 ${navMode === 'clubs' ? 'active' : ''}`}
+          onClick={() => setNavMode('clubs')}
+          aria-label="Student Clubs"
+        >
+          SC
+        </button>
+        <button
+          type="button"
+          className="slixer-rail-btn add-srv"
+          onClick={() => setNavMode('clubs')}
+          aria-label="Add Server"
+        >
+          +
+        </button>
+        <div className="slixer-rail-spacer" />
+      </aside>
 
-            <div className="section-header" style={{ marginTop: 18 }}>
-              <h3>IISER Directory</h3>
-            </div>
-            <div className="peer-strip">
-              {MOCK_GENERAL_PEERS.map((peer) => (
-                <button
-                  key={peer.generalId}
-                  type="button"
-                  className="peer-chip"
-                  onClick={() => setViewingPeer(peer)}
-                >
-                  <ProfileAvatar name={peer.displayName} size={36} />
-                  <span>{peer.displayName}</span>
-                  <small>{peer.iiserCampus}</small>
+      {/* Adjacent Navigation Panel */}
+      <section className="slixer-nav-panel">
+        <header className="slixer-panel-header">
+          {navMode === 'dms' ? (
+            <>
+              <h1>Messages</h1>
+              <div className="slixer-panel-actions">
+                <button type="button" className="slixer-act-btn" aria-label="Search">
+                  <Search size={18} />
                 </button>
-              ))}
-            </div>
-
-            {viewingPeer && (
-              <div className="modal-backdrop" onClick={() => setViewingPeer(null)}>
-                <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-                  <div className="modal-header">
-                    <ProfileAvatar name={viewingPeer.displayName} size={52} />
-                    <div>
-                      <h4>{viewingPeer.displayName}</h4>
-                      <p>@{viewingPeer.username}</p>
-                    </div>
-                  </div>
-                  <p className="modal-meta">
-                    {viewingPeer.iiserCampus} • {viewingPeer.department} ({viewingPeer.batchYear})
-                  </p>
-                  <p className="modal-bio">{viewingPeer.bio}</p>
-                  <button type="button" className="primary-btn" onClick={() => setViewingPeer(null)}>
-                    Close
+                <button type="button" className="slixer-act-btn" aria-label="Requests">
+                  <Mail size={16} />
+                  <span>3</span>
+                </button>
+                <button type="button" className="slixer-act-btn">
+                  <UserPlus size={16} />
+                  <span>Add Friends</span>
+                </button>
+                <button type="button" className="slixer-act-btn accent" aria-label="New message">
+                  <Plus size={20} />
+                </button>
+              </div>
+            </>
+          ) : (
+            currentServer && (
+              <div className="slixer-server-heading">
+                <h2>{currentServer.name}</h2>
+                <p>{currentServer.members}</p>
+                <div className="slixer-server-search">
+                  <button type="button" className="search-wide">
+                    <Search size={16} />
+                    <span>Search</span>
+                  </button>
+                  <button type="button" className="invite" aria-label="Invite">
+                    <UserPlus size={18} />
                   </button>
                 </div>
               </div>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </header>
 
-        {tab === 'global' && (
-          <div className="mobile-chat-screen">
-            <div className="global-banner">
-              <Globe size={16} />
-              <span>IISER Global Community Chat (General Sandbox Only)</span>
-            </div>
-            <div className="mobile-messages-list">
-              {globalMessages.map((gm) => {
-                const isMine = gm.senderId === profile.generalId;
-                return (
-                  <div key={gm.id} className={`mobile-msg-row ${isMine ? 'is-mine' : ''}`}>
-                    {!isMine && <ProfileAvatar name={gm.senderName} size={30} />}
-                    <div className={`mobile-msg-bubble ${isMine ? 'is-mine' : ''}`}>
-                      <div className="mobile-msg-sender">
-                        <strong>{gm.senderName}</strong>
-                        <span>@{gm.senderUsername} • {gm.iiserCampus}</span>
-                      </div>
-                      <p>{gm.content}</p>
-                      <time>
-                        {new Date(gm.createdAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </time>
-                    </div>
+        <div className="slixer-nav-content">
+          {navMode === 'dms' ? (
+            <>
+              {/* Global Chat directly below top DM controls */}
+              <button
+                type="button"
+                className="slixer-nav-row global-entry"
+                onClick={() => setActiveChat({ kind: 'global', id: 'global', title: 'Global Chat' })}
+              >
+                <ProfileAvatar name="#" size={42} />
+                <div className="slixer-row-copy">
+                  <strong>Global Chat</strong>
+                  <span>Community-wide conversation</span>
+                </div>
+                <span className="slixer-row-time">LIVE</span>
+              </button>
+
+              <div className="slixer-section-label">DIRECT MESSAGES</div>
+              {sortedConversations.map((conv) => (
+                <button
+                  key={conv.id}
+                  type="button"
+                  className="slixer-nav-row"
+                  onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}
+                >
+                  <ProfileAvatar name={conv.title} size={42} />
+                  <div className="slixer-row-copy">
+                    <strong>{conv.title}</strong>
+                    <span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span>
                   </div>
+                  <span className="slixer-row-time">
+                    {conv.lastMessage
+                      ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })
+                      : ''}
+                  </span>
+                </button>
+              ))}
+            </>
+          ) : (
+            currentServer?.groups.map((g) => (
+              <div key={g.name}>
+                <div className="slixer-section-label">{g.name} ⌄</div>
+                {g.items.map(([name, type]) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className="slixer-nav-row"
+                    onClick={() => setActiveChat({ kind: 'channel', id: `${navMode}_${name}`, title: name })}
+                  >
+                    {type === 'hash' ? <Hash size={20} /> : <Megaphone size={20} />}
+                    <div className="slixer-row-copy">
+                      <strong>{name}</strong>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Bottom User Bar */}
+      <footer className="slixer-user-bar">
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, cursor: 'pointer' }}
+          onClick={() => setProfileModal({ mode: 'self', user: profile })}
+        >
+          <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={40} />
+          <div className="slixer-user-meta">
+            <strong>{profile.displayName}</strong>
+            <span>{profile.iiserCampus} • Online</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="slixer-act-btn"
+          style={{ width: 40, height: 40 }}
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Appearance Settings"
+        >
+          <Palette size={18} />
+        </button>
+        <button type="button" className="slixer-act-btn" style={{ width: 40, height: 40 }} aria-label="Notifications">
+          <Bell size={18} />
+        </button>
+      </footer>
+
+      {settingsOpen && (
+        <div className="appearance-modal-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="appearance-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="appearance-modal-header">
+              <h3>Settings → Appearance</h3>
+              <button type="button" className="slixer-back-btn" onClick={() => setSettingsOpen(false)} aria-label="Close">
+                <X size={20} />
+              </button>
+            </div>
+            <p className="helper-text">Choose a theme. Changes apply immediately across the app.</p>
+            <div className="appearance-grid">
+              {THEMES.map((theme) => {
+                const isSelected = currentTheme === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    className={`theme-preview-card ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      setCurrentTheme(theme.id);
+                      applyTheme(theme.id);
+                    }}
+                  >
+                    <div className="theme-mini-mock" style={{ background: theme.preview.bg }}>
+                      <div className="theme-mini-nav" style={{ background: theme.preview.nav }}>
+                        <div className="theme-mini-dot" style={{ background: theme.preview.accent }} />
+                        <div className="theme-mini-dot" style={{ background: theme.preview.text, opacity: 0.35 }} />
+                      </div>
+                      <div className="theme-mini-chat">
+                        <div className="theme-mini-msg" style={{ background: theme.preview.msg }} />
+                        <div className="theme-mini-msg" style={{ background: theme.preview.msg, width: '60%' }} />
+                      </div>
+                    </div>
+                    <div className="theme-card-meta">
+                      <strong>{theme.name}</strong>
+                      {isSelected && <span className="theme-active-pill">Active</span>}
+                    </div>
+                    <span className="helper-text">{theme.description}</span>
+                  </button>
                 );
               })}
-              <div ref={endRef} />
-            </div>
-            <form className="mobile-composer" onSubmit={handleSendGlobal}>
-              <input
-                type="text"
-                placeholder="Message the IISER community..."
-                value={globalInput}
-                onChange={(e) => setGlobalInput(e.target.value)}
-              />
-              <button type="submit" disabled={!globalInput.trim()} aria-label="Send global message">
-                <Send size={18} />
-              </button>
-            </form>
-          </div>
-        )}
-
-        {tab === 'calls' && (
-          <div className="mobile-list-view">
-            <div className="section-header">
-              <h3>Voice, Video & Group Calls</h3>
-            </div>
-            <p className="helper-text">
-              Start an encrypted voice or video call with any General Sandbox contact or group.
-            </p>
-            <div className="conv-list">
-              {conversations.map((conv) => (
-                <div key={conv.id} className="conv-card">
-                  <ProfileAvatar name={conv.title} size={42} />
-                  <div className="conv-card-body">
-                    <strong>{conv.title}</strong>
-                    <p className="conv-preview">{conv.type === 'group' ? 'Group Call Ready' : 'Direct Call'}</p>
-                  </div>
-                  <div className="mobile-chat-actions">
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => startCall(conv, conv.type === 'group' ? 'group_voice' : 'voice')}
-                      aria-label="Start voice call"
-                    >
-                      <Phone size={18} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => startCall(conv, conv.type === 'group' ? 'group_video' : 'video')}
-                      aria-label="Start video call"
-                    >
-                      <Video size={18} />
-                    </button>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
-        )}
-
-        {tab === 'profile' && (
-          <div className="mobile-list-view">
-            <div className="profile-hero">
-              <ProfileAvatar name={profile.displayName} size={64} />
-              <div>
-                <h3>{profile.displayName}</h3>
-                <p>@{profile.username} • {profile.iiserCampus}</p>
-                <span className="pill">{profile.department} • {profile.batchYear}</span>
-              </div>
-            </div>
-
-            <div className="settings-card">
-              <h4><Shield size={16} /> General Privacy & Notifications</h4>
-              <label className="toggle-row">
-                <span>Show IISER Campus on profile</span>
-                <input
-                  type="checkbox"
-                  checked={profile.privacy.showCampus}
-                  onChange={(e) => {
-                    const next = { ...profile, privacy: { ...profile.privacy, showCampus: e.target.checked } };
-                    setProfile(next);
-                    generalService.saveProfile(next);
-                  }}
-                />
-              </label>
-              <label className="toggle-row">
-                <span>Allow incoming voice/video calls</span>
-                <input
-                  type="checkbox"
-                  checked={profile.privacy.allowCalls}
-                  onChange={(e) => {
-                    const next = { ...profile, privacy: { ...profile.privacy, allowCalls: e.target.checked } };
-                    setProfile(next);
-                    generalService.saveProfile(next);
-                  }}
-                />
-              </label>
-              <label className="toggle-row">
-                <span>DM & Group message alerts</span>
-                <input
-                  type="checkbox"
-                  checked={notifSettings.dmAlerts}
-                  onChange={(e) => {
-                    const next = { ...notifSettings, dmAlerts: e.target.checked };
-                    setNotifSettings(next);
-                    generalService.saveNotificationSettings(next);
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <nav className="bottom-nav">
-        <button type="button" className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>
-          <MessageSquare size={20} />
-          <span>Chats</span>
-        </button>
-        <button type="button" className={tab === 'global' ? 'active' : ''} onClick={() => setTab('global')}>
-          <Globe size={20} />
-          <span>Global</span>
-        </button>
-        <button type="button" className={tab === 'calls' ? 'active' : ''} onClick={() => setTab('calls')}>
-          <Phone size={20} />
-          <span>Calls</span>
-        </button>
-        <button type="button" className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>
-          <User size={20} />
-          <span>Profile</span>
-        </button>
-      </nav>
+        </div>
+      )}
+      {profileModal && (
+        <ProfileModal
+          mode={profileModal.mode}
+          profile={profileModal.user}
+          onClose={() => setProfileModal(null)}
+          onSaveSelf={(updated) => {
+            setProfile(updated);
+            generalService.saveProfile(updated);
+          }}
+          onMessagePeer={(peer) => {
+            setProfileModal(null);
+            setActiveChat({ kind: 'dm', id: 'gen_conv_dm_01', title: peer.displayName });
+          }}
+          onCallPeer={(peer) => {
+            setProfileModal(null);
+            startCall(peer.displayName, 'voice');
+          }}
+        />
+      )}
     </div>
   );
 };
