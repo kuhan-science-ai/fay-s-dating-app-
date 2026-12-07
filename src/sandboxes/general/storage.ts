@@ -81,116 +81,11 @@ export const MOCK_GENERAL_PEERS: GeneralUserProfile[] = [
   },
 ];
 
-const DEFAULT_CONVERSATIONS: GeneralConversation[] = [
-  {
-    id: 'gen_conv_dm_01',
-    type: 'dm',
-    title: 'Ananya Sharma',
-    subtitle: 'IISER Pune • Biology',
-    memberIds: ['gen_user_me_01', 'gen_user_02'],
-    unreadCount: 2,
-    lastMessage: {
-      id: 'gen_msg_102',
-      conversationId: 'gen_conv_dm_01',
-      senderId: 'gen_user_02',
-      senderName: 'Ananya Sharma',
-      senderUsername: 'ananya_bio',
-      content: 'Are you joining the inter-IISER symposium call tonight?',
-      createdAt: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
-    },
-  },
-  {
-    id: 'gen_conv_grp_01',
-    type: 'group',
-    title: 'Inter-IISER Physics Club',
-    subtitle: '42 members • Active voice room',
-    memberIds: ['gen_user_me_01', 'gen_user_02', 'gen_user_03', 'gen_user_04'],
-    unreadCount: 0,
-    lastMessage: {
-      id: 'gen_msg_202',
-      conversationId: 'gen_conv_grp_01',
-      senderId: 'gen_user_03',
-      senderName: 'Rohan Verma',
-      senderUsername: 'rohan_chem',
-      content: 'Uploaded the condensed matter notes to the drive.',
-      createdAt: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
-    },
-  },
-];
+const DEFAULT_CONVERSATIONS: GeneralConversation[] = [];
 
-const DEFAULT_MESSAGES: Record<string, GeneralMessage[]> = {
-  gen_conv_dm_01: [
-    {
-      id: 'gen_msg_101',
-      conversationId: 'gen_conv_dm_01',
-      senderId: 'gen_user_me_01',
-      senderName: 'Kuhan R.',
-      senderUsername: 'kuhan_phy',
-      content: 'Hey Ananya! Did the lab schedule get finalized?',
-      createdAt: new Date(Date.now() - 1000 * 60 * 15).toISOString(),
-    },
-    {
-      id: 'gen_msg_102',
-      conversationId: 'gen_conv_dm_01',
-      senderId: 'gen_user_02',
-      senderName: 'Ananya Sharma',
-      senderUsername: 'ananya_bio',
-      content: 'Are you joining the inter-IISER symposium call tonight?',
-      createdAt: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
-      reactions: [{ emoji: '👍', count: 1, userIds: ['gen_user_me_01'] }],
-    },
-  ],
-  gen_conv_grp_01: [
-    {
-      id: 'gen_msg_201',
-      conversationId: 'gen_conv_grp_01',
-      senderId: 'gen_user_04',
-      senderName: 'Meera Nair',
-      senderUsername: 'meera_math',
-      content: 'Anyone free for a quick group voice call on problem set 4?',
-      createdAt: new Date(Date.now() - 1000 * 60 * 50).toISOString(),
-    },
-    {
-      id: 'gen_msg_202',
-      conversationId: 'gen_conv_grp_01',
-      senderId: 'gen_user_03',
-      senderName: 'Rohan Verma',
-      senderUsername: 'rohan_chem',
-      content: 'Uploaded the condensed matter notes to the drive.',
-      createdAt: new Date(Date.now() - 1000 * 60 * 35).toISOString(),
-    },
-  ],
-};
+const DEFAULT_MESSAGES: Record<string, GeneralMessage[]> = {};
 
-const DEFAULT_GLOBAL_CHAT: GlobalChatMessage[] = [
-  {
-    id: 'gen_global_01',
-    senderId: 'gen_user_02',
-    senderName: 'Ananya Sharma',
-    senderUsername: 'ananya_bio',
-    iiserCampus: 'IISER Pune',
-    content: 'Welcome to the IISER Global Community Chat! Drop your campus & dept.',
-    createdAt: new Date(Date.now() - 1000 * 60 * 45).toISOString(),
-  },
-  {
-    id: 'gen_global_02',
-    senderId: 'gen_user_03',
-    senderName: 'Rohan Verma',
-    senderUsername: 'rohan_chem',
-    iiserCampus: 'IISER Kolkata',
-    content: 'IISER Kolkata checking in! Anyone going to IISM this semester?',
-    createdAt: new Date(Date.now() - 1000 * 60 * 20).toISOString(),
-  },
-  {
-    id: 'gen_global_03',
-    senderId: 'gen_user_04',
-    senderName: 'Meera Nair',
-    senderUsername: 'meera_math',
-    iiserCampus: 'IISER Mohali',
-    content: 'Mohali here! The weather is finally cooling down.',
-    createdAt: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
-  },
-];
+const DEFAULT_GLOBAL_CHAT: GlobalChatMessage[] = [];
 
 export const generalService = {
   getProfile: (): GeneralUserProfile => readNs('profile', MOCK_GENERAL_ME),

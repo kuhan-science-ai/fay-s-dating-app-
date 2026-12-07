@@ -23,6 +23,8 @@ import {
 import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { ProfileModal } from './ProfileModal';
 import { generalService, MOCK_GENERAL_PEERS } from './storage';
+import { api } from '../../services/api';
+import { wsClient } from '../../services/websocket';
 import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
 import type {
   GeneralCallSession,
@@ -45,22 +47,20 @@ const SERVERS: Record<
 > = {
   iiser: {
     name: 'IISER Community',
-    members: '1,248 Members • Discoverable',
+    members: 'Connect backend to load members',
     groups: [
-      { name: '📢 IMPORTANT', items: [['announcements', 'megaphone'], ['events', 'megaphone'], ['updates', 'hash']] },
-      { name: '💬 COMMUNITY', items: [['general', 'hash'], ['introductions', 'hash'], ['questions', 'hash']] },
-      { name: '📚 ACADEMICS', items: [['biology', 'hash'], ['chemistry', 'hash'], ['physics', 'hash'], ['mathematics', 'hash']] },
+      { name: '💬 COMMUNITY', items: [['general', 'hash'], ['global-chat', 'hash']] },
     ],
   },
   gaming: {
     name: 'Gaming Hub',
-    members: '842 Members • Discoverable',
-    groups: [{ name: '🎮 MAIN', items: [['lobby', 'hash'], ['looking-for-group', 'hash'], ['game-clips', 'hash']] }],
+    members: 'Connect backend to load members',
+    groups: [],
   },
   clubs: {
     name: 'Student Clubs',
-    members: '316 Members • Discoverable',
-    groups: [{ name: '✨ CLUBS', items: [['club-lobby', 'hash'], ['events', 'hash'], ['design', 'hash']] }],
+    members: 'Connect backend to load members',
+    groups: [],
   },
 };
 
@@ -85,6 +85,16 @@ export const GeneralSandbox: React.FC = () => {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // Sync conversations & friend requests from NEXUS backend when available
+    api.listConversations()
+      .then((rows) => {
+        if (Array.isArray(rows) && rows.length > 0) {
+          setConversations(rows);
+        }
+      })
+      .catch(() => {
+        // Backend not hosted yet; keep local cache
+      });
     if (activeChat?.kind === 'dm') {
       setDmMessages(generalService.getMessages(activeChat.id));
     }
