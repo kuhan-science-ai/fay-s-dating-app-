@@ -484,7 +484,7 @@ export const GeneralSandbox: React.FC = () => {
           <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={40} />
           <div className="slixer-user-meta">
             <strong>{profile.displayName}</strong>
-            <span>{profile.iiserCampus} • Online</span>
+            <span>Online</span>
           </div>
         </div>
         <button

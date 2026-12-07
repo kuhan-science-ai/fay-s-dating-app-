@@ -155,7 +155,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           <h1>SLIXER</h1>
         </div>
         <p className="auth-subtitle">
-          {mode === 'signin' ? 'Welcome back! Sign in to continue.' : 'Create your IISER Connect account.'}
+          {mode === 'signin' ? 'Welcome back! Sign in to continue.' : 'Create your SLIXER account.'}
         </p>
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -178,7 +178,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@iisertirupati.ac.in"
+                placeholder="you@slixer.app"
                 autoComplete="email"
               />
             </div>

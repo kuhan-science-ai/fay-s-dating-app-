@@ -320,7 +320,7 @@ export const SplSandbox: React.FC = () => {
                 />
               </label>
               <label className="toggle-row">
-                <span>Show IISER Verified tag</span>
+                <span>Show Verified badge</span>
                 <input
                   type="checkbox"
                   checked={identity.showIiserTag}

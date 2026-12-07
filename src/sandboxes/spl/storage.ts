@@ -29,7 +29,7 @@ const writeSplNs = <T>(key: string, value: T): void => {
 export const MOCK_SPL_IDENTITY: SplAnonymousIdentity = {
   splId: 'spl_anon_me_9f2a',
   splHandle: 'NebulaWalker_17',
-  iiserVerifiedTag: 'IISER Verified',
+  iiserVerifiedTag: 'Verified',
   showIiserTag: true,
   interests: ['Astrophysics', 'Indie Music', 'Late Night Walks', 'Sci-Fi'],
   promptBio: 'Looking for someone to debate the Fermi paradox over filter coffee.',
@@ -114,7 +114,7 @@ const DEFAULT_SPL_DISCOVERY: SplDiscoveryProfile[] = [
   {
     splId: 'spl_anon_55d2',
     splHandle: 'CrimsonPhoton_88',
-    iiserVerifiedTag: 'IISER Verified',
+    iiserVerifiedTag: 'Verified',
     interests: ['Photography', 'Jazz', 'Quantum Computing', 'Hiking'],
     promptQuestion: 'Ideal weekend?',
     promptAnswer: 'Golden hour photo walk followed by vinyl records and chai.',
@@ -123,7 +123,7 @@ const DEFAULT_SPL_DISCOVERY: SplDiscoveryProfile[] = [
   {
     splId: 'spl_anon_19e4',
     splHandle: 'MidnightPeptide_23',
-    iiserVerifiedTag: 'IISER Verified',
+    iiserVerifiedTag: 'Verified',
     interests: ['Molecular Bio', 'Baking', 'Board Games', 'Anime'],
     promptQuestion: 'Unpopular opinion?',
     promptAnswer: 'Mess idli at 2 AM hits harder than any 5-star brunch.',

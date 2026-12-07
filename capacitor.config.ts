@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'com.iiser.socialspl',
-  appName: 'IISER Connect',
+  appName: 'SLIXER',
   webDir: 'dist'
 };
 
