@@ -1,0 +1,87 @@
+export type IiserCampus =
+  | 'IISER Tirupati'
+  | 'IISER Pune'
+  | 'IISER Kolkata'
+  | 'IISER Mohali'
+  | 'IISER Bhopal'
+  | 'IISER Thiruvananthapuram'
+  | 'IISER Berhampur';
+
+export interface GeneralUserProfile {
+  generalId: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  iiserCampus: IiserCampus;
+  department: string;
+  batchYear: string;
+  bio: string;
+  status: 'online' | 'idle' | 'dnd' | 'offline';
+  privacy: {
+    showCampus: boolean;
+    showDepartment: boolean;
+    allowCalls: boolean;
+  };
+}
+
+export interface GeneralReaction {
+  emoji: string;
+  count: number;
+  userIds: string[];
+}
+
+export interface GeneralMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string;
+  avatarUrl?: string | null;
+  content: string;
+  createdAt: string;
+  replyToId?: string | null;
+  replyPreview?: string | null;
+  reactions?: GeneralReaction[];
+  isDeleted?: boolean;
+}
+
+export interface GeneralConversation {
+  id: string;
+  type: 'dm' | 'group';
+  title: string;
+  subtitle?: string;
+  avatarUrl?: string | null;
+  memberIds: string[];
+  unreadCount: number;
+  lastMessage?: GeneralMessage | null;
+}
+
+export interface GlobalChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string;
+  iiserCampus: IiserCampus;
+  avatarUrl?: string | null;
+  content: string;
+  createdAt: string;
+  reactions?: GeneralReaction[];
+}
+
+export interface GeneralCallSession {
+  id: string;
+  conversationId: string;
+  title: string;
+  mode: 'voice' | 'video' | 'group_voice' | 'group_video';
+  participants: string[];
+  startedAt: string;
+  isMuted: boolean;
+  isCameraOn: boolean;
+}
+
+export interface GeneralNotificationSettings {
+  dmAlerts: boolean;
+  groupAlerts: boolean;
+  globalChatMentionsOnly: boolean;
+  incomingCallRingtone: boolean;
+}
