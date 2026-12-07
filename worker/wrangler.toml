@@ -2,6 +2,7 @@ name = "slixer-backend"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
 
-[[r2_buckets]]
-binding = "MEDIA_BUCKET"
-bucket_name = "slixer-media"
+# Enable R2 later by uncommenting below after activating R2 in Cloudflare Dashboard:
+# [[r2_buckets]]
+# binding = "MEDIA_BUCKET"
+# bucket_name = "slixer-media"
