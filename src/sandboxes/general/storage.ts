@@ -6,7 +6,7 @@ import {
   GlobalChatMessage,
 } from './types';
 
-const GENERAL_NS = 'iiser_general_v1:';
+const GENERAL_NS = 'iiser_general_v2:';
 
 const readNs = <T>(key: string, fallback: T): T => {
   try {

@@ -366,38 +366,6 @@ export const GeneralSandbox: React.FC = () => {
           ●
         </button>
         <div className="slixer-rail-divider" />
-        <button
-          type="button"
-          className={`slixer-rail-btn srv-1 ${navMode === 'iiser' ? 'active' : ''}`}
-          onClick={() => setNavMode('iiser')}
-          aria-label="IISER Community"
-        >
-          IC
-        </button>
-        <button
-          type="button"
-          className={`slixer-rail-btn srv-2 ${navMode === 'gaming' ? 'active' : ''}`}
-          onClick={() => setNavMode('gaming')}
-          aria-label="Gaming Hub"
-        >
-          GH
-        </button>
-        <button
-          type="button"
-          className={`slixer-rail-btn srv-3 ${navMode === 'clubs' ? 'active' : ''}`}
-          onClick={() => setNavMode('clubs')}
-          aria-label="Student Clubs"
-        >
-          SC
-        </button>
-        <button
-          type="button"
-          className="slixer-rail-btn add-srv"
-          onClick={() => setNavMode('clubs')}
-          aria-label="Add Server"
-        >
-          +
-        </button>
         <div className="slixer-rail-spacer" />
       </aside>
 

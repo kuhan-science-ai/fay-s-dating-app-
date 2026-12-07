@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
-import { Lock, Users } from 'lucide-react';
+import { Lock, LogOut, Users } from 'lucide-react';
 import { GeneralSandbox } from './sandboxes/general/GeneralSandbox';
 import { SplSandbox } from './sandboxes/spl/SplSandbox';
 import { AuthPage } from './pages/AuthPage';
 import { generalService } from './sandboxes/general/storage';
+import { supabase } from './services/supabase';
 import { applyTheme, getSavedTheme } from './services/theme';
 import './styles/themes.css';
 import './pages/AuthPage.css';
@@ -94,6 +95,35 @@ export function App() {
             <span>SPL (Anon)</span>
           </button>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            localStorage.removeItem('slixer_auth_active');
+            supabase?.auth.signOut().catch(() => {});
+            setAuthenticated(false);
+          }}
+          aria-label="Sign Out"
+          title="Sign Out"
+          style={{
+            position: 'absolute',
+            right: 12,
+            top: 10,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: '6px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--border-subtle)',
+            background: 'var(--surface-primary)',
+            color: 'var(--text-secondary)',
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          <LogOut size={13} />
+          <span>Sign Out</span>
+        </button>
       </header>
 
       <main className="sandbox-stage">
