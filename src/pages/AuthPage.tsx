@@ -7,16 +7,34 @@ import { Lock, LogIn, Mail, Sparkles, UserPlus } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import type { GeneralUserProfile } from '../sandboxes/general/types';
 import { UsernameSetup, usernameSetupKey } from './UsernameSetup';
+import { chatApi } from '../services/chatApi';
 
 const AUTH_CALLBACK_URL = 'com.slixer.app://login-callback';
+const SIGNUP_DRAFT_KEY = 'slixer_signup_profile_draft';
+
+const getSignupDraft = (): { username: string; displayName: string; savedAt: number } | null => {
+  try {
+    const draft = JSON.parse(localStorage.getItem(SIGNUP_DRAFT_KEY) || 'null');
+    if (draft && Date.now() - draft.savedAt < 30 * 60 * 1000) return draft;
+  } catch { /* ignore an expired or malformed sign-up draft */ }
+  localStorage.removeItem(SIGNUP_DRAFT_KEY);
+  return null;
+};
 
 const profileFromUser = (user: User): GeneralUserProfile => {
   const email = user.email || '';
-  const username = email.split('@')[0] || (user.user_metadata?.name as string) || 'member';
+  const draft = getSignupDraft();
+  const username = (user.user_metadata?.username as string)
+    || draft?.username
+    || email.split('@')[0]
+    || (user.user_metadata?.name as string)
+    || 'member';
   return {
     generalId: user.id,
     username,
-    displayName: (user.user_metadata?.full_name as string)
+    displayName: (user.user_metadata?.display_name as string)
+      || draft?.displayName
+      || (user.user_metadata?.full_name as string)
       || (user.user_metadata?.name as string)
       || username,
     avatarUrl: (user.user_metadata?.avatar_url as string) || null,
@@ -37,12 +55,35 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [pendingProfile, setPendingProfile] = useState<GeneralUserProfile | null>(null);
   const authCallbackHandled = useRef(false);
+  const completingSignupFor = useRef<string | null>(null);
+
+  const completeSignupProfile = async (profile: GeneralUserProfile) => {
+    if (completingSignupFor.current === profile.generalId) return;
+    completingSignupFor.current = profile.generalId;
+    try {
+      await chatApi.saveProfile({ username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl });
+      localStorage.setItem(usernameSetupKey(profile.generalId), 'true');
+      localStorage.removeItem(SIGNUP_DRAFT_KEY);
+      onAuthenticated(profile);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your profile.');
+      setPendingProfile(profile);
+    } finally {
+      completingSignupFor.current = null;
+    }
+  };
 
   const continueWithProfile = (profile: GeneralUserProfile) => {
+    const draft = getSignupDraft();
+    if (draft && profile.username === draft.username && profile.displayName === draft.displayName) {
+      void completeSignupProfile(profile);
+      return;
+    }
     if (!localStorage.getItem(usernameSetupKey(profile.generalId))) {
       setPendingProfile(profile);
       return;
@@ -81,7 +122,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   React.useEffect(() => {
     if (!Capacitor.isNativePlatform()) {
       const { data: { subscription } } = supabase?.auth.onAuthStateChange((_event, session) => {
-        if (session?.user) continueWithProfile(profileFromUser(session.user));
+        if (!session?.user) return;
+        const savedUsername = session.user.user_metadata?.username as string | undefined;
+        const savedDisplayName = session.user.user_metadata?.display_name as string | undefined;
+        if (savedUsername && savedDisplayName) {
+          window.setTimeout(() => void completeSignupProfile(profileFromUser(session.user)), 0);
+        } else {
+          continueWithProfile(profileFromUser(session.user));
+        }
       }) || { data: { subscription: null } };
       return () => subscription?.unsubscribe();
     }
@@ -117,6 +165,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
       setError('Please enter both email and password.');
       return;
     }
+    const chosenUsername = username.trim().replace(/^@+/, '').toLowerCase();
+    const chosenDisplayName = displayName.trim();
+    if (mode === 'signup') {
+      if (chosenDisplayName.length < 2 || chosenDisplayName.length > 64) {
+        setError('Display name must be 2–64 characters.');
+        return;
+      }
+      if (!/^[a-z0-9_]{3,24}$/.test(chosenUsername)) {
+        setError('Username must be 3–24 letters, numbers, or underscores.');
+        return;
+      }
+    } else {
+      localStorage.removeItem(SIGNUP_DRAFT_KEY);
+    }
 
     if (!isSupabaseConfigured || !supabase) {
       setError('Supabase is not configured yet. Configure VITE_SUPABASE_URL and try again.');
@@ -129,11 +191,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { display_name: displayName.trim() || email.split('@')[0] } },
+          options: { data: { display_name: chosenDisplayName, username: chosenUsername } },
         });
         if (signUpErr) throw signUpErr;
         if (data.user) {
-          continueWithProfile(profileFromUser(data.user));
+          if (data.session) {
+            await completeSignupProfile(profileFromUser(data.user));
+          } else {
+            setError('Check your email to confirm your account. Your chosen name and username will be saved with it.');
+          }
         }
       } else {
         const { data, error: signInErr } = await supabase.auth.signInWithPassword({
@@ -142,7 +208,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         });
         if (signInErr) throw signInErr;
         if (data.user) {
-          continueWithProfile(profileFromUser(data.user));
+          if (data.user.user_metadata?.username && data.user.user_metadata?.display_name) {
+            await completeSignupProfile(profileFromUser(data.user));
+          } else {
+            continueWithProfile(profileFromUser(data.user));
+          }
         }
       }
     } catch (err: unknown) {
@@ -154,6 +224,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
 
   const handleGoogleSignIn = async () => {
     setError('');
+    if (mode === 'signup') {
+      const chosenUsername = username.trim().replace(/^@+/, '').toLowerCase();
+      const chosenDisplayName = displayName.trim();
+      if (chosenDisplayName.length < 2 || chosenDisplayName.length > 64) {
+        setError('Display name must be 2–64 characters.');
+        return;
+      }
+      if (!/^[a-z0-9_]{3,24}$/.test(chosenUsername)) {
+        setError('Username must be 3–24 letters, numbers, or underscores.');
+        return;
+      }
+      localStorage.setItem(SIGNUP_DRAFT_KEY, JSON.stringify({ username: chosenUsername, displayName: chosenDisplayName, savedAt: Date.now() }));
+    } else {
+      localStorage.removeItem(SIGNUP_DRAFT_KEY);
+    }
     if (!isSupabaseConfigured || !supabase) {
       setError('Google Sign-In requires Supabase OAuth configuration (VITE_SUPABASE_URL).');
       return;
@@ -206,13 +291,24 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         <form className="auth-form" onSubmit={handleSubmit}>
           {mode === 'signup' && (
             <label className="auth-field">
-              <span>Display Name</span>
+              <span>Display name</span>
               <input
                 type="text"
+                required
+                minLength={2}
+                maxLength={64}
+                autoComplete="name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Your name"
+                placeholder="How people will see you"
               />
+            </label>
+          )}
+          {mode === 'signup' && (
+            <label className="auth-field">
+              <span>Username</span>
+              <div className="auth-input-wrap"><span className="auth-at-sign">@</span><input type="text" required minLength={3} maxLength={24} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value.replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, ''))} placeholder="your_username" /></div>
+              <small className="auth-field-hint">3–24 letters, numbers, or underscores. You choose it.</small>
             </label>
           )}
           <label className="auth-field">
@@ -259,6 +355,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           className="auth-switch-btn"
           onClick={() => {
             setMode(mode === 'signin' ? 'signup' : 'signin');
+            if (mode === 'signup') localStorage.removeItem(SIGNUP_DRAFT_KEY);
             setError('');
           }}
         >
