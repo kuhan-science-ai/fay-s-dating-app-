@@ -1,12 +1,3 @@
-export type IiserCampus =
-  | 'IISER Tirupati'
-  | 'IISER Pune'
-  | 'IISER Kolkata'
-  | 'IISER Mohali'
-  | 'IISER Bhopal'
-  | 'IISER Thiruvananthapuram'
-  | 'IISER Berhampur';
-
 export interface GeneralUserProfile {
   generalId: string;
   username: string;
@@ -14,7 +5,6 @@ export interface GeneralUserProfile {
   pronouns?: string;
   avatarUrl?: string | null;
   bannerUrl?: string | null;
-  iiserCampus: IiserCampus;
   department: string;
   batchYear: string;
   bio: string;
@@ -63,7 +53,6 @@ export interface GlobalChatMessage {
   senderId: string;
   senderName: string;
   senderUsername: string;
-  iiserCampus: IiserCampus;
   avatarUrl?: string | null;
   content: string;
   createdAt: string;
@@ -86,4 +75,12 @@ export interface GeneralNotificationSettings {
   groupAlerts: boolean;
   globalChatMentionsOnly: boolean;
   incomingCallRingtone: boolean;
+}
+
+export interface FriendRequest {
+  id: string;
+  fromUser: GeneralUserProfile;
+  toUserId: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
 }

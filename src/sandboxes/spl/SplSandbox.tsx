@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { splService } from './storage';
+import { pushBackHandler } from '../../services/backHandler';
 import {
   SplAnonymousIdentity,
   SplConversation,
@@ -48,6 +49,14 @@ export const SplSandbox: React.FC = () => {
 
   const activeConv = conversations.find((c) => c.id === activeConvId) ?? null;
   const visibleDiscovery = discovery.filter((d) => !d.blocked && !d.likedByMe);
+
+  useEffect(() => {
+    if (!activeConvId) return;
+    return pushBackHandler(() => {
+      setActiveConvId(null);
+      return true;
+    });
+  }, [activeConvId]);
 
   useEffect(() => {
     if (activeConvId) {
@@ -110,7 +119,14 @@ export const SplSandbox: React.FC = () => {
           <div className="mobile-chat-title">
             <strong>{activeConv.peerSplHandle}</strong>
             <small>
-              {activeConv.peerIiserTag ?? 'Anonymous'} • {activeConv.isMutualMatch ? 'Mutual Match' : 'Anonymous'}
+              {activeConv.peerIiserTag ? (
+                <span className="verified-tag" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  <BadgeCheck size={12} /> Verified
+                </span>
+              ) : (
+                'Anonymous'
+              )}{' '}
+              • {activeConv.isMutualMatch ? 'Mutual Match' : 'Anonymous'}
             </small>
           </div>
         </header>
@@ -201,7 +217,7 @@ export const SplSandbox: React.FC = () => {
                               <strong>{card.splHandle}</strong>
                               {card.iiserVerifiedTag && (
                                 <span className="verified-tag">
-                                  <BadgeCheck size={13} /> {card.iiserVerifiedTag}
+                                  <BadgeCheck size={13} /> Verified
                                 </span>
                               )}
                             </div>
@@ -300,7 +316,9 @@ export const SplSandbox: React.FC = () => {
                 <h3>{identity.splHandle}</h3>
                 <p>Anonymous SPL Handle • No real name or photo</p>
                 {identity.showIiserTag && identity.iiserVerifiedTag && (
-                  <span className="pill spl-pill">{identity.iiserVerifiedTag}</span>
+                  <span className="pill spl-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <BadgeCheck size={13} /> Verified
+                  </span>
                 )}
               </div>
             </div>

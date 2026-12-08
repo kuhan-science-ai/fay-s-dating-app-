@@ -11,8 +11,8 @@ export interface AuthIntegrationBridge {
   getGeneralSessionToken(): string | null;
   /** Future: returns blind/unlinkable anonymous token for SPL Sandbox */
   getSplAnonymousToken(): string | null;
-  /** Whether the current user has completed IISER institutional verification */
-  isIiserMemberVerified(): boolean;
+  /** Whether the current user has completed verification */
+  isMemberVerified(): boolean;
   /** Whether the current user has completed 18+ adult verification for SPL dating */
   isAdultVerified18Plus(): boolean;
 }
@@ -20,7 +20,7 @@ export interface AuthIntegrationBridge {
 export const mockAuthBridge: AuthIntegrationBridge = {
   getGeneralSessionToken: () => 'mock_general_session_placeholder',
   getSplAnonymousToken: () => 'mock_spl_blind_token_placeholder',
-  isIiserMemberVerified: () => true,
+  isMemberVerified: () => true,
   // Set to true in mock so 18+ gated SPL dating UI can be previewed,
   // with an explicit 18+ verification gate banner/toggle in SPL Settings.
   isAdultVerified18Plus: () => true,

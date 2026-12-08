@@ -1,4 +1,5 @@
 import {
+  FriendRequest,
   GeneralConversation,
   GeneralMessage,
   GeneralNotificationSettings,
@@ -6,20 +7,46 @@ import {
   GlobalChatMessage,
 } from './types';
 
-const GENERAL_NS = 'iiser_general_v2:';
+const GENERAL_NS = 'slixer_general_v2:';
 
-const readNs = <T>(key: string, fallback: T): T => {
+const getActiveUserId = (): string =>
+  localStorage.getItem('slixer_auth_active') || MOCK_GENERAL_ME.generalId;
+
+const readUserNs = <T>(userId: string, key: string, fallback: T): T => {
   try {
-    const raw = localStorage.getItem(`${GENERAL_NS}${key}`);
+    const raw = localStorage.getItem(`${GENERAL_NS}${userId}:${key}`);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
   }
 };
 
-const writeNs = <T>(key: string, value: T): void => {
+const writeUserNs = <T>(userId: string, key: string, value: T): void => {
   try {
-    localStorage.setItem(`${GENERAL_NS}${key}`, JSON.stringify(value));
+    localStorage.setItem(`${GENERAL_NS}${userId}:${key}`, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors in mock mode
+  }
+};
+
+const readNs = <T>(key: string, fallback: T): T =>
+  readUserNs(getActiveUserId(), key, fallback);
+
+const writeNs = <T>(key: string, value: T): void =>
+  writeUserNs(getActiveUserId(), key, value);
+
+const readShared = <T>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(`${GENERAL_NS}shared:${key}`);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const writeShared = <T>(key: string, value: T): void => {
+  try {
+    localStorage.setItem(`${GENERAL_NS}shared:${key}`, JSON.stringify(value));
   } catch {
     // Ignore storage quota errors in mock mode
   }
@@ -30,10 +57,9 @@ export const MOCK_GENERAL_ME: GeneralUserProfile = {
   username: 'kuhan_phy',
   displayName: 'Kuhan R.',
   avatarUrl: null,
-  iiserCampus: 'IISER Tirupati',
   department: 'Physics',
   batchYear: 'BS-MS 2023',
-  bio: 'Quantum optics & late-night mess chai. Building IISER Connect.',
+  bio: 'Quantum optics & late-night mess chai. Building Slixer.',
   status: 'online',
   privacy: {
     showCampus: true,
@@ -48,7 +74,6 @@ export const MOCK_GENERAL_PEERS: GeneralUserProfile[] = [
     username: 'ananya_bio',
     displayName: 'Ananya Sharma',
     avatarUrl: null,
-    iiserCampus: 'IISER Pune',
     department: 'Biology',
     batchYear: 'BS-MS 2022',
     bio: 'Neuroscience lab | Coffee enthusiast',
@@ -60,7 +85,6 @@ export const MOCK_GENERAL_PEERS: GeneralUserProfile[] = [
     username: 'rohan_chem',
     displayName: 'Rohan Verma',
     avatarUrl: null,
-    iiserCampus: 'IISER Kolkata',
     department: 'Chemistry',
     batchYear: 'BS-MS 2024',
     bio: 'Organic synthesis & badminton',
@@ -72,7 +96,6 @@ export const MOCK_GENERAL_PEERS: GeneralUserProfile[] = [
     username: 'meera_math',
     displayName: 'Meera Nair',
     avatarUrl: null,
-    iiserCampus: 'IISER Mohali',
     department: 'Mathematics',
     batchYear: 'PhD 2023',
     bio: 'Algebraic topology & classical music',
@@ -89,9 +112,162 @@ const DEFAULT_GLOBAL_CHAT: GlobalChatMessage[] = [];
 
 export const generalService = {
   getProfile: (): GeneralUserProfile => readNs('profile', MOCK_GENERAL_ME),
+  initProfileIfMissing: (profile: GeneralUserProfile) => {
+    const uid = getActiveUserId();
+    if (!localStorage.getItem(`${GENERAL_NS}${uid}:profile`)) {
+      writeNs('profile', profile);
+    }
+  },
   saveProfile: (profile: GeneralUserProfile) => {
     writeNs('profile', profile);
+    generalService.registerUser(profile);
     window.dispatchEvent(new CustomEvent('slixer-profile-updated', { detail: profile }));
+  },
+
+  registerUser: (profile: GeneralUserProfile) => {
+    const dir = readShared<GeneralUserProfile[]>('directory', []);
+    const idx = dir.findIndex((u) => u.generalId === profile.generalId);
+    if (idx >= 0) {
+      dir[idx] = profile;
+    } else {
+      dir.push(profile);
+    }
+    writeShared('directory', dir);
+  },
+
+  getDirectoryUsers: (): GeneralUserProfile[] => {
+    const dir = readShared<GeneralUserProfile[]>('directory', []);
+    const byId = new Map<string, GeneralUserProfile>();
+    for (const p of MOCK_GENERAL_PEERS) byId.set(p.generalId, p);
+    for (const u of dir) byId.set(u.generalId, u);
+    const meId = getActiveUserId();
+    byId.delete(meId);
+    return Array.from(byId.values());
+  },
+
+  searchUsers: (query: string): GeneralUserProfile[] => {
+    const q = query.trim().toLowerCase();
+    const users = generalService.getDirectoryUsers();
+    if (!q) return users;
+    return users.filter(
+      (u) =>
+        u.username.toLowerCase().includes(q) ||
+        u.displayName.toLowerCase().includes(q)
+    );
+  },
+
+  isUsernameAvailable: (username: string, userId: string): boolean => {
+    const normalized = username.trim().replace(/^@+/, '').toLowerCase();
+    const directory = readShared<GeneralUserProfile[]>('directory', []);
+    return [...MOCK_GENERAL_PEERS, ...directory].every(
+      (user) => user.generalId === userId || user.username.toLowerCase() !== normalized
+    );
+  },
+
+  getFriends: (): GeneralUserProfile[] => readNs('friends', []),
+  saveFriends: (friends: GeneralUserProfile[]) => writeNs('friends', friends),
+  removeFriend: (friendId: string) => {
+    const nextFriends = generalService.getFriends().filter((f) => f.generalId !== friendId);
+    generalService.saveFriends(nextFriends);
+    const nextConvs = generalService.getConversations().filter(
+      (c) => !(c.type === 'dm' && c.memberIds.includes(friendId))
+    );
+    generalService.saveConversations(nextConvs);
+  },
+
+  getIncomingRequests: (): FriendRequest[] => {
+    const meId = getActiveUserId();
+    return readShared<FriendRequest[]>('friend_requests', []).filter(
+      (r) => r.toUserId === meId && r.status === 'pending'
+    );
+  },
+
+  getOutgoingRequestIds: (): string[] => {
+    const meId = getActiveUserId();
+    return readShared<FriendRequest[]>('friend_requests', [])
+      .filter((r) => r.fromUser.generalId === meId && r.status === 'pending')
+      .map((r) => r.toUserId);
+  },
+
+  sendFriendRequest: (toUser: GeneralUserProfile): void => {
+    const me = generalService.getProfile();
+    const all = readShared<FriendRequest[]>('friend_requests', []);
+    const exists = all.some(
+      (r) =>
+        r.status === 'pending' &&
+        ((r.fromUser.generalId === me.generalId && r.toUserId === toUser.generalId) ||
+          (r.fromUser.generalId === toUser.generalId && r.toUserId === me.generalId))
+    );
+    if (exists) return;
+    all.push({
+      id: `freq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      fromUser: me,
+      toUserId: toUser.generalId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    writeShared('friend_requests', all);
+  },
+
+  acceptFriendRequest: (requestId: string): void => {
+    const me = generalService.getProfile();
+    const all = readShared<FriendRequest[]>('friend_requests', []);
+    const req = all.find((r) => r.id === requestId);
+    if (!req) return;
+    req.status = 'accepted';
+    writeShared('friend_requests', all);
+
+    // Add to my friends list
+    const myFriends = generalService.getFriends();
+    if (!myFriends.some((f) => f.generalId === req.fromUser.generalId)) {
+      generalService.saveFriends([...myFriends, req.fromUser]);
+    }
+
+    // Create DM conversation for me if not present
+    const myConvs = generalService.getConversations();
+    if (!myConvs.some((c) => c.type === 'dm' && c.memberIds.includes(req.fromUser.generalId))) {
+      generalService.saveConversations([
+        {
+          id: `dm_${[me.generalId, req.fromUser.generalId].sort().join('_')}`,
+          type: 'dm',
+          title: req.fromUser.displayName,
+          subtitle: `@${req.fromUser.username}`,
+          avatarUrl: req.fromUser.avatarUrl,
+          memberIds: [me.generalId, req.fromUser.generalId],
+          unreadCount: 0,
+          lastMessage: null,
+        },
+        ...myConvs,
+      ]);
+    }
+
+    // Add me to sender's friends list & DM conversation in their own namespace
+    const theirFriends = readUserNs<GeneralUserProfile[]>(req.fromUser.generalId, 'friends', []);
+    if (!theirFriends.some((f) => f.generalId === me.generalId)) {
+      writeUserNs(req.fromUser.generalId, 'friends', [...theirFriends, me]);
+    }
+    const theirConvs = readUserNs<GeneralConversation[]>(req.fromUser.generalId, 'conversations', []);
+    if (!theirConvs.some((c) => c.type === 'dm' && c.memberIds.includes(me.generalId))) {
+      writeUserNs(req.fromUser.generalId, 'conversations', [
+        {
+          id: `dm_${[me.generalId, req.fromUser.generalId].sort().join('_')}`,
+          type: 'dm',
+          title: me.displayName,
+          subtitle: `@${me.username}`,
+          avatarUrl: me.avatarUrl,
+          memberIds: [me.generalId, req.fromUser.generalId],
+          unreadCount: 0,
+          lastMessage: null,
+        },
+        ...theirConvs,
+      ]);
+    }
+  },
+
+  declineFriendRequest: (requestId: string): void => {
+    const all = readShared<FriendRequest[]>('friend_requests', []);
+    const next = all.map((r) => (r.id === requestId ? { ...r, status: 'declined' as const } : r));
+    writeShared('friend_requests', next);
   },
 
   getConversations: (): GeneralConversation[] => readNs('conversations', DEFAULT_CONVERSATIONS),
@@ -138,7 +314,6 @@ export const generalService = {
       senderId: me.generalId,
       senderName: me.displayName,
       senderUsername: me.username,
-      iiserCampus: me.iiserCampus,
       avatarUrl: me.avatarUrl,
       content,
       createdAt: new Date().toISOString(),

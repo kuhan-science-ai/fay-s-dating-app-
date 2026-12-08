@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   BadgeCheck,
@@ -11,7 +11,6 @@ import {
   Phone,
   Plus,
   Settings,
-  Shield,
   ShoppingBag,
   Sparkles,
   UserPlus,
@@ -19,7 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
-import type { GeneralUserProfile, IiserCampus } from './types';
+import { pushBackHandler } from '../../services/backHandler';
+import type { GeneralUserProfile } from './types';
 
 interface ProfileModalProps {
   mode: 'self' | 'other';
@@ -30,16 +30,6 @@ interface ProfileModalProps {
   onCallPeer?: (profile: GeneralUserProfile) => void;
 }
 
-const CAMPUSES: IiserCampus[] = [
-  'IISER Tirupati',
-  'IISER Pune',
-  'IISER Kolkata',
-  'IISER Mohali',
-  'IISER Bhopal',
-  'IISER Thiruvananthapuram',
-  'IISER Berhampur',
-];
-
 export const ProfileModal: React.FC<ProfileModalProps> = ({
   mode,
   profile,
@@ -49,6 +39,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onCallPeer,
 }) => {
   const [isEditing, setIsEditing] = useState(false);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    return pushBackHandler(() => {
+      setIsEditing(false);
+      return true;
+    });
+  }, [isEditing]);
   const [activeTab, setActiveTab] = useState<'main' | 'board' | 'activity' | 'wishlist'>('main');
   const [editTab, setEditTab] = useState<'main' | 'server'>('main');
 
@@ -56,7 +54,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [pronouns, setPronouns] = useState(profile.pronouns ?? 'He/Him');
   const [bio, setBio] = useState(profile.bio);
-  const [campus, setCampus] = useState<IiserCampus>(profile.iiserCampus);
   const [department, setDepartment] = useState(profile.department);
   const [avatarUrl, setAvatarUrl] = useState<string | null | undefined>(profile.avatarUrl);
   const [bannerUrl, setBannerUrl] = useState<string | null | undefined>(profile.bannerUrl);
@@ -95,7 +92,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         displayName: displayName.trim() || profile.displayName,
         pronouns: pronouns.trim() || 'He/Him',
         bio: bio.trim(),
-        iiserCampus: campus,
         department: department.trim() || profile.department,
         avatarUrl: avatarUrl ?? null,
         bannerUrl: bannerUrl ?? null,
@@ -199,16 +195,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               <label>
                 <span>Bio ({190 - bio.length} left)</span>
-                <textarea rows={3} maxLength={190} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell the IISER community about yourself..." />
-              </label>
-
-              <label>
-                <span>Server Tag (IISER Campus)</span>
-                <select value={campus} onChange={(e) => setCampus(e.target.value as IiserCampus)}>
-                  {CAMPUSES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
+                <textarea rows={3} maxLength={190} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Tell the Slixer community about yourself..." />
               </label>
             </div>
 
@@ -275,10 +262,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <div className="profile-identity-block">
             <h2>{profile.displayName}</h2>
             <p className="profile-subline">
-              @{profile.username} • {profile.pronouns ?? pronouns} •{' '}
-              <span className="profile-campus-tag">
-                <Shield size={12} /> {profile.iiserCampus}
-              </span>
+              @{profile.username} • {profile.pronouns ?? pronouns}
             </p>
             <div className="profile-badge-strip">
               <span>🏅</span><span>⚔️</span><span>🎮</span><span>💎</span><span>+1</span>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Check,
   ChevronLeft,
   Gift,
   Hash,
@@ -15,6 +16,7 @@ import {
   Search,
   Send,
   Smile,
+  Trash2,
   UserPlus,
   Video,
   VideoOff,
@@ -26,7 +28,9 @@ import { generalService, MOCK_GENERAL_PEERS } from './storage';
 import { api } from '../../services/api';
 import { wsClient } from '../../services/websocket';
 import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
+import { pushBackHandler } from '../../services/backHandler';
 import type {
+  FriendRequest,
   GeneralCallSession,
   GeneralConversation,
   GeneralMessage,
@@ -35,7 +39,7 @@ import type {
 } from './types';
 import './GeneralSlixer.css';
 
-type NavMode = 'dms' | 'iiser' | 'gaming' | 'clubs';
+type NavMode = 'dms' | 'community' | 'gaming' | 'clubs';
 type ActiveChat =
   | { kind: 'dm'; id: string; title: string }
   | { kind: 'global'; id: 'global'; title: 'Global Chat' }
@@ -45,8 +49,8 @@ const SERVERS: Record<
   Exclude<NavMode, 'dms'>,
   { name: string; members: string; groups: { name: string; items: [string, 'hash' | 'megaphone'][] }[] }
 > = {
-  iiser: {
-    name: 'IISER Community',
+  community: {
+    name: 'Slixer Community',
     members: 'Connect backend to load members',
     groups: [
       { name: '💬 COMMUNITY', items: [['general', 'hash'], ['global-chat', 'hash']] },
@@ -82,7 +86,66 @@ export const GeneralSandbox: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme());
   const [profileModal, setProfileModal] = useState<{ mode: 'self' | 'other'; user: GeneralUserProfile } | null>(null);
+  const [friends, setFriends] = useState<GeneralUserProfile[]>(() => generalService.getFriends());
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequest[]>(() =>
+    generalService.getIncomingRequests()
+  );
+  const [outgoingIds, setOutgoingIds] = useState<string[]>(() =>
+    generalService.getOutgoingRequestIds()
+  );
+  const [showAddFriendsModal, setShowAddFriendsModal] = useState(false);
+  const [showRequestsModal, setShowRequestsModal] = useState(false);
+  const [friendSearchQuery, setFriendSearchQuery] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
+
+  const refreshSocialState = () => {
+    setFriends(generalService.getFriends());
+    setConversations(generalService.getConversations());
+    setIncomingRequests(generalService.getIncomingRequests());
+    setOutgoingIds(generalService.getOutgoingRequestIds());
+  };
+
+  const friendSearchResults = generalService.searchUsers(friendSearchQuery);
+
+  useEffect(() => {
+    if (!activeChat) return;
+    return pushBackHandler(() => {
+      setActiveChat(null);
+      return true;
+    });
+  }, [activeChat]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    return pushBackHandler(() => {
+      setSettingsOpen(false);
+      return true;
+    });
+  }, [settingsOpen]);
+
+  useEffect(() => {
+    if (!showAddFriendsModal) return;
+    return pushBackHandler(() => {
+      setShowAddFriendsModal(false);
+      return true;
+    });
+  }, [showAddFriendsModal]);
+
+  useEffect(() => {
+    if (!showRequestsModal) return;
+    return pushBackHandler(() => {
+      setShowRequestsModal(false);
+      return true;
+    });
+  }, [showRequestsModal]);
+
+  useEffect(() => {
+    if (!profileModal) return;
+    return pushBackHandler(() => {
+      setProfileModal(null);
+      return true;
+    });
+  }, [profileModal]);
 
   useEffect(() => {
     // Sync conversations & friend requests from NEXUS backend when available
@@ -218,7 +281,7 @@ export const GeneralSandbox: React.FC = () => {
         : activeChat.kind === 'global'
         ? globalMessages.map((gm) => ({
             id: gm.id,
-            sender: `${gm.senderName} • ${gm.iiserCampus}`,
+            sender: gm.senderName,
             time: new Date(gm.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: gm.content,
             reply: null,
@@ -228,7 +291,7 @@ export const GeneralSandbox: React.FC = () => {
               id: 'welcome',
               conversationId: activeChat.id,
               senderId: 'sys',
-              senderName: 'IISER Bot',
+              senderName: 'Slixer Bot',
               senderUsername: 'bot',
               content: `Welcome to #${activeChat.title}! Start the conversation.`,
               createdAt: new Date().toISOString(),
@@ -328,7 +391,168 @@ export const GeneralSandbox: React.FC = () => {
           </div>
         </section>
 
-        {profileModal && (
+        {showAddFriendsModal && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowAddFriendsModal(false)}>
+          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header">
+              <h3>Find Friends</h3>
+              <button type="button" onClick={() => setShowAddFriendsModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <input
+                type="text"
+                value={friendSearchQuery}
+                onChange={(e) => setFriendSearchQuery(e.target.value)}
+                placeholder="Search by username or name..."
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'rgba(255,255,255,0.06)',
+                  color: 'inherit',
+                }}
+              />
+              {friendSearchResults.length === 0 ? (
+                <p style={{ opacity: 0.7, fontSize: 13 }}>No matching users found.</p>
+              ) : (
+                friendSearchResults.map((user) => {
+                  const isFriend = friends.some((f) => f.generalId === user.generalId);
+                  const isRequested = outgoingIds.includes(user.generalId);
+                  return (
+                    <div
+                      key={user.generalId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <ProfileAvatar name={user.displayName} size={36} />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 14 }}>{user.displayName}</div>
+                          <div style={{ fontSize: 12, opacity: 0.7 }}>@{user.username}</div>
+                        </div>
+                      </div>
+                      {isFriend ? (
+                        <span style={{ fontSize: 12, opacity: 0.7 }}>Friends</span>
+                      ) : isRequested ? (
+                        <span style={{ fontSize: 12, opacity: 0.7 }}>Requested</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="slixer-act-btn accent"
+                          onClick={() => {
+                            generalService.sendFriendRequest(user);
+                            refreshSocialState();
+                          }}
+                        >
+                          <UserPlus size={14} />
+                          <span>Add</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRequestsModal && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowRequestsModal(false)}>
+          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header">
+              <h3>Friend Requests ({incomingRequests.length})</h3>
+              <button type="button" onClick={() => setShowRequestsModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {incomingRequests.length === 0 ? (
+                <p style={{ opacity: 0.7, fontSize: 13 }}>No pending friend requests.</p>
+              ) : (
+                incomingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.04)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <ProfileAvatar name={req.fromUser.displayName} size={36} />
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>{req.fromUser.displayName}</div>
+                        <div style={{ fontSize: 12, opacity: 0.7 }}>@{req.fromUser.username}</div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        aria-label="Accept friend request"
+                        title="Accept"
+                        onClick={() => {
+                          generalService.acceptFriendRequest(req.id);
+                          refreshSocialState();
+                        }}
+                        style={{
+                          background: '#22c55e',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 6,
+                          padding: '6px 8px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Check size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Decline friend request"
+                        title="Decline"
+                        onClick={() => {
+                          generalService.declineFriendRequest(req.id);
+                          refreshSocialState();
+                        }}
+                        style={{
+                          background: '#ef4444',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 6,
+                          padding: '6px 8px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {profileModal && (
           <ProfileModal
             mode={profileModal.mode}
             profile={profileModal.user}
@@ -379,11 +603,27 @@ export const GeneralSandbox: React.FC = () => {
                 <button type="button" className="slixer-act-btn" aria-label="Search">
                   <Search size={18} />
                 </button>
-                <button type="button" className="slixer-act-btn" aria-label="Requests">
+                <button
+                  type="button"
+                  className="slixer-act-btn"
+                  aria-label="Requests"
+                  onClick={() => {
+                    refreshSocialState();
+                    setShowRequestsModal(true);
+                  }}
+                >
                   <Mail size={16} />
-                  <span>3</span>
+                  <span>{incomingRequests.length}</span>
                 </button>
-                <button type="button" className="slixer-act-btn">
+                <button
+                  type="button"
+                  className="slixer-act-btn"
+                  onClick={() => {
+                    refreshSocialState();
+                    setFriendSearchQuery('');
+                    setShowAddFriendsModal(true);
+                  }}
+                >
                   <UserPlus size={16} />
                   <span>Add Friends</span>
                 </button>
@@ -429,28 +669,46 @@ export const GeneralSandbox: React.FC = () => {
               </button>
 
               <div className="slixer-section-label">DIRECT MESSAGES</div>
-              {sortedConversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  type="button"
-                  className="slixer-nav-row"
-                  onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}
-                >
-                  <ProfileAvatar name={conv.title} size={42} />
-                  <div className="slixer-row-copy">
-                    <strong>{conv.title}</strong>
-                    <span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span>
+              {sortedConversations.map((conv) => {
+                const peerId = conv.memberIds.find((id) => id !== profile.generalId);
+                return (
+                  <div key={conv.id} className="slixer-nav-row" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
+                      onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}
+                    >
+                      <ProfileAvatar name={conv.title} size={42} />
+                      <div className="slixer-row-copy">
+                        <strong>{conv.title}</strong>
+                        <span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span>
+                      </div>
+                    </button>
+                    <span className="slixer-row-time">
+                      {conv.lastMessage
+                        ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })
+                        : ''}
+                    </span>
+                    {peerId && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${conv.title}`}
+                        title="Remove contact"
+                        onClick={() => {
+                          generalService.removeFriend(peerId);
+                          refreshSocialState();
+                        }}
+                        style={{ background: 'none', border: 'none', color: 'var(--text-muted, #94a3b8)', cursor: 'pointer', padding: 4 }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
-                  <span className="slixer-row-time">
-                    {conv.lastMessage
-                      ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], {
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })
-                      : ''}
-                  </span>
-                </button>
-              ))}
+                );
+              })}
             </>
           ) : (
             currentServer?.groups.map((g) => (
@@ -546,6 +804,167 @@ export const GeneralSandbox: React.FC = () => {
           </div>
         </div>
       )}
+      {showAddFriendsModal && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowAddFriendsModal(false)}>
+          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header">
+              <h3>Find Friends</h3>
+              <button type="button" onClick={() => setShowAddFriendsModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <input
+                type="text"
+                value={friendSearchQuery}
+                onChange={(e) => setFriendSearchQuery(e.target.value)}
+                placeholder="Search by username or name..."
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  background: 'rgba(255,255,255,0.06)',
+                  color: 'inherit',
+                }}
+              />
+              {friendSearchResults.length === 0 ? (
+                <p style={{ opacity: 0.7, fontSize: 13 }}>No matching users found.</p>
+              ) : (
+                friendSearchResults.map((user) => {
+                  const isFriend = friends.some((f) => f.generalId === user.generalId);
+                  const isRequested = outgoingIds.includes(user.generalId);
+                  return (
+                    <div
+                      key={user.generalId}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'rgba(255,255,255,0.04)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <ProfileAvatar name={user.displayName} size={36} />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 14 }}>{user.displayName}</div>
+                          <div style={{ fontSize: 12, opacity: 0.7 }}>@{user.username}</div>
+                        </div>
+                      </div>
+                      {isFriend ? (
+                        <span style={{ fontSize: 12, opacity: 0.7 }}>Friends</span>
+                      ) : isRequested ? (
+                        <span style={{ fontSize: 12, opacity: 0.7 }}>Requested</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="slixer-act-btn accent"
+                          onClick={() => {
+                            generalService.sendFriendRequest(user);
+                            refreshSocialState();
+                          }}
+                        >
+                          <UserPlus size={14} />
+                          <span>Add</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRequestsModal && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowRequestsModal(false)}>
+          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header">
+              <h3>Friend Requests ({incomingRequests.length})</h3>
+              <button type="button" onClick={() => setShowRequestsModal(false)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {incomingRequests.length === 0 ? (
+                <p style={{ opacity: 0.7, fontSize: 13 }}>No pending friend requests.</p>
+              ) : (
+                incomingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: 'rgba(255,255,255,0.04)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <ProfileAvatar name={req.fromUser.displayName} size={36} />
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 14 }}>{req.fromUser.displayName}</div>
+                        <div style={{ fontSize: 12, opacity: 0.7 }}>@{req.fromUser.username}</div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        aria-label="Accept friend request"
+                        title="Accept"
+                        onClick={() => {
+                          generalService.acceptFriendRequest(req.id);
+                          refreshSocialState();
+                        }}
+                        style={{
+                          background: '#22c55e',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 6,
+                          padding: '6px 8px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Check size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Decline friend request"
+                        title="Decline"
+                        onClick={() => {
+                          generalService.declineFriendRequest(req.id);
+                          refreshSocialState();
+                        }}
+                        style={{
+                          background: '#ef4444',
+                          color: '#fff',
+                          border: 'none',
+                          borderRadius: 6,
+                          padding: '6px 8px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {profileModal && (
         <ProfileModal
           mode={profileModal.mode}

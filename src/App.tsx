@@ -6,9 +6,11 @@ import { Lock, LogOut, Users } from 'lucide-react';
 import { GeneralSandbox } from './sandboxes/general/GeneralSandbox';
 import { SplSandbox } from './sandboxes/spl/SplSandbox';
 import { AuthPage } from './pages/AuthPage';
+import { UsernameSetup, usernameSetupKey } from './pages/UsernameSetup';
 import { generalService } from './sandboxes/general/storage';
 import { supabase } from './services/supabase';
 import { applyTheme, getSavedTheme } from './services/theme';
+import { handleHardwareBack } from './services/backHandler';
 import './styles/themes.css';
 import './pages/AuthPage.css';
 
@@ -19,6 +21,10 @@ export function App() {
   const [authenticated, setAuthenticated] = useState<boolean>(() =>
     Boolean(localStorage.getItem('slixer_auth_active'))
   );
+  const [usernameSetupComplete, setUsernameSetupComplete] = useState<boolean>(() => {
+    const activeId = localStorage.getItem('slixer_auth_active');
+    return !activeId || activeId.startsWith('test-') || Boolean(localStorage.getItem(usernameSetupKey(activeId)));
+  });
 
   useEffect(() => {
     // Restore persisted theme & configure native Android splash screen
@@ -26,6 +32,9 @@ export function App() {
     SplashScreen.hide().catch(() => {});
 
     const backListener = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (handleHardwareBack()) {
+        return;
+      }
       if (canGoBack) {
         window.history.back();
       } else if (sandbox === 'spl') {
@@ -44,9 +53,27 @@ export function App() {
     return (
       <AuthPage
         onAuthenticated={(profile) => {
-          generalService.saveProfile(profile);
           localStorage.setItem('slixer_auth_active', profile.generalId);
+          generalService.initProfileIfMissing(profile);
+          const savedProfile = generalService.getProfile();
+          const nextProfile = { ...profile, ...savedProfile, generalId: profile.generalId, username: profile.username };
+          generalService.saveProfile(nextProfile);
+          setUsernameSetupComplete(profile.generalId.startsWith('test-') || Boolean(localStorage.getItem(usernameSetupKey(profile.generalId))));
           setAuthenticated(true);
+        }}
+      />
+    );
+  }
+
+  if (!usernameSetupComplete) {
+    const profile = generalService.getProfile();
+    return (
+      <UsernameSetup
+        profile={profile}
+        onComplete={(updatedProfile) => {
+          generalService.saveProfile(updatedProfile);
+          localStorage.setItem(usernameSetupKey(updatedProfile.generalId), 'true');
+          setUsernameSetupComplete(true);
         }}
       />
     );
@@ -62,8 +89,9 @@ export function App() {
     return (
       <AuthPage
         onAuthenticated={(profile) => {
-          generalService.saveProfile(profile);
           localStorage.setItem('slixer_auth_active', profile.generalId);
+          generalService.initProfileIfMissing(profile);
+          generalService.registerUser(profile);
           setAuthenticated(true);
         }}
       />

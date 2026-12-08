@@ -7,7 +7,7 @@ import {
   SplPrivacySettings,
 } from './types';
 
-const SPL_NS = 'iiser_spl_v1:';
+const SPL_NS = 'slixer_spl_v1:';
 
 const readSplNs = <T>(key: string, fallback: T): T => {
   try {
@@ -41,7 +41,7 @@ const DEFAULT_SPL_CONVERSATIONS: SplConversation[] = [
     id: 'spl_conv_01',
     peerSplId: 'spl_anon_77c1',
     peerSplHandle: 'StardustOwl_09',
-    peerIiserTag: 'IISER Verified',
+    peerIiserTag: 'Verified',
     isMutualMatch: true,
     unreadCount: 1,
     lastMessage: {
@@ -57,7 +57,7 @@ const DEFAULT_SPL_CONVERSATIONS: SplConversation[] = [
     id: 'spl_conv_02',
     peerSplId: 'spl_anon_31b8',
     peerSplHandle: 'VelvetQuark_42',
-    peerIiserTag: 'IISER Verified',
+    peerIiserTag: 'Verified',
     isMutualMatch: true,
     unreadCount: 0,
     lastMessage: {

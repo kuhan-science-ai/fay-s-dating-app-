@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">SLIXER</string>
-    <string name="title_activity_main">SLIXER</string>
-    <string name="package_name">com.iiser.socialspl</string>
-    <string name="custom_url_scheme">com.iiser.socialspl</string>
+    <string name="app_name">Slixer</string>
+    <string name="title_activity_main">Slixer</string>
+    <string name="package_name">com.slixer.app</string>
+    <string name="custom_url_scheme">com.slixer.app</string>
 </resources>
