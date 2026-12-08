@@ -39,14 +39,28 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onCallPeer,
 }) => {
   const [isEditing, setIsEditing] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+  const handleClose = () => {
+    if (isClosing) return;
+    setIsClosing(true);
+    setTimeout(() => {
+      onClose();
+    }, 230);
+  };
 
   useEffect(() => {
-    if (!isEditing) return;
+    if (isEditing) {
+      return pushBackHandler(() => {
+        setIsEditing(false);
+        return true;
+      });
+    }
     return pushBackHandler(() => {
-      setIsEditing(false);
+      handleClose();
       return true;
     });
-  }, [isEditing]);
+  }, [isEditing, isClosing]);
   const [activeTab, setActiveTab] = useState<'main' | 'board' | 'activity' | 'wishlist'>('main');
   const [editTab, setEditTab] = useState<'main' | 'server'>('main');
 
@@ -108,7 +122,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   if (mode === 'self' && isEditing) {
     return (
       <div className="profile-sheet-backdrop">
-        <div className="profile-sheet">
+        <div className={`profile-sheet${isClosing ? ' closing' : ''}`}>
           <header className="profile-edit-header">
             <button type="button" className="slixer-back-btn" onClick={() => setIsEditing(false)} aria-label="Cancel">
               <X size={22} />
@@ -221,8 +235,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   }
 
   return (
-    <div className="profile-sheet-backdrop">
-      <div className="profile-sheet">
+    <div className="profile-sheet-backdrop" onClick={handleClose}>
+      <div className={`profile-sheet${isClosing ? ' closing' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div className="profile-scroll-body">
           <div
             className="profile-banner"
@@ -233,7 +247,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               backgroundPosition: 'center',
             }}
           >
-            <button type="button" className="profile-close-float" onClick={onClose} aria-label="Close">
+            <button type="button" className="profile-close-float" onClick={handleClose} aria-label="Close">
               <X size={20} />
             </button>
             {mode === 'other' && (

@@ -641,7 +641,7 @@
 .profile-sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--modal-bg);
+  background: transparent;
   display: flex;
   z-index: 90;
 }
@@ -655,6 +655,15 @@
   }
 }
 
+@keyframes profileDrawerDown {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+
 .profile-sheet {
   width: 100%;
   height: 100dvh;
@@ -664,6 +673,10 @@
   display: flex;
   flex-direction: column;
   animation: profileDrawerUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.profile-sheet.closing {
+  animation: profileDrawerDown 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .profile-edit-header {
