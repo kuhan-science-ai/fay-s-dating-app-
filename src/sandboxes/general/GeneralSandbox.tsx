@@ -78,6 +78,14 @@ export const GeneralSandbox: React.FC = () => {
   const [searchingPeople, setSearchingPeople] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const saveProfileImmediately = (updated: GeneralUserProfile) => {
+    setProfile(updated);
+    setProfileModal((current) => current ? { ...current, user: updated } : current);
+    generalService.saveProfile(updated);
+    void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl })
+      .catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
+  };
+
   useEffect(() => {
     if (!activeChat) return;
     return pushBackHandler(() => {
@@ -499,11 +507,7 @@ export const GeneralSandbox: React.FC = () => {
             mode={profileModal.mode}
             profile={profileModal.user}
             onClose={() => setProfileModal(null)}
-            onSaveSelf={(updated) => {
-              setProfile(updated);
-              generalService.saveProfile(updated);
-              void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl }).catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
-            }}
+            onSaveSelf={saveProfileImmediately}
           onMessagePeer={async (peer) => {
               setProfileModal(null);
             try { const { conversation } = await chatApi.openDm(peer.generalId); setActiveChat({ kind: 'dm', id: conversation.id, title: peer.displayName }); }
@@ -776,11 +780,7 @@ export const GeneralSandbox: React.FC = () => {
           mode={profileModal.mode}
           profile={profileModal.user}
           onClose={() => setProfileModal(null)}
-          onSaveSelf={(updated) => {
-            setProfile(updated);
-            generalService.saveProfile(updated);
-            void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl }).catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
-          }}
+          onSaveSelf={saveProfileImmediately}
           onMessagePeer={(peer) => {
             setProfileModal(null);
             void openDirectMessage(peer);
