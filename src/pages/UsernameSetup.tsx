@@ -25,7 +25,7 @@ export function UsernameSetup({ profile, onComplete }: UsernameSetupProps) {
     setSaving(true);
     try {
       const updated = { ...profile, username: normalized };
-      await chatApi.saveProfile({ username: normalized, displayName: updated.displayName, avatarUrl: updated.avatarUrl });
+      await chatApi.saveProfile({ username: normalized, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status });
       onComplete(updated);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not save your username.';

@@ -82,7 +82,7 @@ export const GeneralSandbox: React.FC = () => {
     setProfile(updated);
     setProfileModal((current) => current ? { ...current, user: updated } : current);
     generalService.saveProfile(updated);
-    void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl })
+    void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status })
       .catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
   };
 

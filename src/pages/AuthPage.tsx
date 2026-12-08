@@ -66,7 +66,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     if (completingSignupFor.current === profile.generalId) return;
     completingSignupFor.current = profile.generalId;
     try {
-      await chatApi.saveProfile({ username: profile.username, displayName: profile.displayName, avatarUrl: profile.avatarUrl });
+      await chatApi.saveProfile({ username: profile.username, displayName: profile.displayName, pronouns: profile.pronouns, avatarUrl: profile.avatarUrl, bannerUrl: profile.bannerUrl, campus: profile.campus, department: profile.department, batchYear: profile.batchYear, bio: profile.bio, status: profile.status });
       localStorage.setItem(usernameSetupKey(profile.generalId), 'true');
       localStorage.removeItem(SIGNUP_DRAFT_KEY);
       onAuthenticated(profile);
@@ -78,14 +78,35 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     }
   };
 
-  const continueWithProfile = (profile: GeneralUserProfile) => {
+  const continueWithProfile = async (profile: GeneralUserProfile) => {
     const draft = getSignupDraft();
     if (draft && profile.username === draft.username && profile.displayName === draft.displayName) {
       void completeSignupProfile(profile);
       return;
     }
     if (!localStorage.getItem(usernameSetupKey(profile.generalId))) {
-      setPendingProfile(profile);
+      try {
+        const { profile: saved } = await chatApi.profile();
+        const restored: GeneralUserProfile = {
+          ...profile,
+          generalId: saved.auth_user_id,
+          username: saved.username,
+          displayName: saved.display_name,
+          pronouns: saved.pronouns || 'Prefer not to say',
+          avatarUrl: saved.avatar_url,
+          bannerUrl: saved.banner_url || null,
+          campus: saved.iiser_campus || '',
+          department: saved.department || '',
+          batchYear: saved.batch_year || '',
+          bio: saved.bio || '',
+          status: (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'],
+        };
+        localStorage.setItem(usernameSetupKey(profile.generalId), 'true');
+        onAuthenticated(restored);
+      } catch (err) {
+        if (err instanceof Error && /choose and save your username/i.test(err.message)) setPendingProfile(profile);
+        else setError(err instanceof Error ? err.message : 'Could not load your saved profile.');
+      }
       return;
     }
     onAuthenticated(profile);

@@ -97,22 +97,29 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
   const path = url.pathname.replace(/^\/api\/v1/, '');
 
   if (path === '/general/profile' && request.method === 'PUT') {
-    const body = await request.json() as { username?: string; displayName?: string; avatarUrl?: string | null };
+    const body = await request.json() as { username?: string; displayName?: string; pronouns?: string; avatarUrl?: string | null; bannerUrl?: string | null; campus?: string; department?: string; batchYear?: string; bio?: string; status?: string };
     const username = (body.username || '').trim().replace(/^@+/, '').toLowerCase();
     const displayName = (body.displayName || '').trim().slice(0, 64);
     if (!/^[a-z0-9_]{3,24}$/.test(username) || !displayName) throw new ChatError(400, 'Enter a valid username and display name.');
+    const updates = {
+      username, display_name: displayName, pronouns: (body.pronouns || 'Prefer not to say').trim().slice(0, 32),
+      avatar_url: body.avatarUrl || null, banner_url: body.bannerUrl || null,
+      iiser_campus: (body.campus || '').trim().slice(0, 100), department: (body.department || '').trim().slice(0, 100),
+      batch_year: (body.batchYear || '').trim().slice(0, 40), bio: (body.bio || '').trim().slice(0, 500),
+      status: ['online', 'idle', 'dnd', 'offline'].includes(body.status || '') ? body.status : 'online',
+    };
     const existing = await supabaseRequest<Profile[]>(env, `general_profiles?auth_user_id=eq.${encodeURIComponent(user.id)}&select=id`);
     if (existing[0]) {
       const rows = await supabaseRequest<Profile[]>(env, `general_profiles?id=eq.${existing[0].id}&select=*`, {
         method: 'PATCH', headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ username, display_name: displayName, avatar_url: body.avatarUrl || null }),
+        body: JSON.stringify(updates),
       });
       return json({ profile: rows[0] });
     }
     try {
       const rows = await supabaseRequest<Profile[]>(env, 'general_profiles?select=*', {
         method: 'POST', headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ auth_user_id: user.id, username, display_name: displayName, avatar_url: body.avatarUrl || null }),
+        body: JSON.stringify({ auth_user_id: user.id, ...updates }),
       });
       return json({ profile: rows[0] }, 201);
     } catch (error) {

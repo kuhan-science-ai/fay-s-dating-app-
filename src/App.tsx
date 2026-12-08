@@ -55,7 +55,27 @@ export function App() {
     if (!authReady || !authenticated) return;
     const userId = localStorage.getItem('slixer_auth_active');
     if (!userId) return;
-    chatApi.profile().catch((error: unknown) => {
+    chatApi.profile().then(({ profile }) => {
+      if (profile.auth_user_id !== userId) return;
+      localStorage.setItem(usernameSetupKey(userId), 'true');
+      setUsernameSetupComplete(true);
+      const current = generalService.getProfile();
+      const restored = {
+        ...current,
+        generalId: userId,
+        username: profile.username,
+        displayName: profile.display_name,
+        pronouns: profile.pronouns || current.pronouns,
+        avatarUrl: profile.avatar_url,
+        bannerUrl: profile.banner_url || null,
+        campus: profile.iiser_campus || '',
+        department: profile.department || '',
+        batchYear: profile.batch_year || '',
+        bio: profile.bio || '',
+        status: (['online', 'idle', 'dnd', 'offline'].includes(profile.status || '') ? profile.status : 'offline') as typeof current.status,
+      };
+      generalService.saveProfile(restored);
+    }).catch((error: unknown) => {
       if (error instanceof Error && /choose and save your username/i.test(error.message)) {
         localStorage.removeItem(usernameSetupKey(userId));
         setUsernameSetupComplete(false);

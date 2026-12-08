@@ -20,8 +20,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const chatApi = {
-  profile: () => request<{ profile: { id: string; username: string; display_name: string; avatar_url: string | null } }>('/general/profile'),
-  saveProfile: (profile: { username: string; displayName: string; avatarUrl?: string | null }) =>
+  profile: () => request<{ profile: { id: string; auth_user_id: string; username: string; display_name: string; pronouns?: string | null; avatar_url: string | null; banner_url?: string | null; iiser_campus?: string | null; department?: string | null; batch_year?: string | null; bio?: string | null; status?: string | null } }>('/general/profile'),
+  saveProfile: (profile: { username: string; displayName: string; pronouns?: string; avatarUrl?: string | null; bannerUrl?: string | null; campus?: string; department?: string; batchYear?: string; bio?: string; status?: string }) =>
     request('/general/profile', { method: 'PUT', body: JSON.stringify(profile) }),
   searchUsers: (query: string) => request<{ users: Array<{ generalId: string; username: string; displayName: string; avatarUrl: string | null }> }>(`/general/users?q=${encodeURIComponent(query)}`),
   conversations: () => request<{ conversations: Array<{ id: string; title: string; subtitle: string; avatarUrl: string | null; memberIds: string[]; lastMessage: { id: string; conversationId: string; senderId: string; senderName: string; senderUsername: string; content: string; createdAt: string } | null }> }>('/messages/conversations'),

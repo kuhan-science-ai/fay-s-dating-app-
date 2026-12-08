@@ -5,6 +5,7 @@ export interface GeneralUserProfile {
   pronouns?: string;
   avatarUrl?: string | null;
   bannerUrl?: string | null;
+  campus?: string;
   department: string;
   batchYear: string;
   bio: string;
