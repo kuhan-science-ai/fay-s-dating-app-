@@ -9,6 +9,7 @@ import { AuthPage } from './pages/AuthPage';
 import { UsernameSetup, usernameSetupKey } from './pages/UsernameSetup';
 import { generalService } from './sandboxes/general/storage';
 import { supabase } from './services/supabase';
+import { chatApi } from './services/chatApi';
 import { applyTheme, getSavedTheme } from './services/theme';
 import { handleHardwareBack } from './services/backHandler';
 import './styles/themes.css';
@@ -18,13 +19,49 @@ type ActiveSandbox = 'general' | 'spl';
 
 export function App() {
   const [sandbox, setSandbox] = useState<ActiveSandbox>('general');
-  const [authenticated, setAuthenticated] = useState<boolean>(() =>
-    Boolean(localStorage.getItem('slixer_auth_active'))
-  );
-  const [usernameSetupComplete, setUsernameSetupComplete] = useState<boolean>(() => {
-    const activeId = localStorage.getItem('slixer_auth_active');
-    return !activeId || activeId.startsWith('test-') || Boolean(localStorage.getItem(usernameSetupKey(activeId)));
-  });
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [usernameSetupComplete, setUsernameSetupComplete] = useState(false);
+
+  useEffect(() => {
+    if (!supabase) {
+      localStorage.removeItem('slixer_auth_active');
+      setAuthenticated(false);
+      setAuthReady(true);
+      return;
+    }
+    const syncSession = (userId?: string) => {
+      if (!userId) {
+        localStorage.removeItem('slixer_auth_active');
+        setAuthenticated(false);
+        setUsernameSetupComplete(false);
+        return;
+      }
+      localStorage.setItem('slixer_auth_active', userId);
+      setUsernameSetupComplete(Boolean(localStorage.getItem(usernameSetupKey(userId))));
+      setAuthenticated(true);
+    };
+    let alive = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (alive) syncSession(data.session?.user.id);
+    }).catch(() => { if (alive) syncSession(); }).finally(() => { if (alive) setAuthReady(true); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (alive) syncSession(session?.user.id);
+    });
+    return () => { alive = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !authenticated) return;
+    const userId = localStorage.getItem('slixer_auth_active');
+    if (!userId) return;
+    chatApi.profile().catch((error: unknown) => {
+      if (error instanceof Error && /choose and save your username/i.test(error.message)) {
+        localStorage.removeItem(usernameSetupKey(userId));
+        setUsernameSetupComplete(false);
+      }
+    });
+  }, [authReady, authenticated]);
 
   useEffect(() => {
     // Restore persisted theme & configure native Android splash screen
@@ -49,6 +86,10 @@ export function App() {
     };
   }, [sandbox]);
 
+  if (!authReady) {
+    return <div className="auth-screen"><p className="auth-subtitle">Restoring your session…</p></div>;
+  }
+
   if (!authenticated) {
     return (
       <AuthPage
@@ -58,7 +99,7 @@ export function App() {
           const savedProfile = generalService.getProfile();
           const nextProfile = { ...profile, ...savedProfile, generalId: profile.generalId, username: profile.username };
           generalService.saveProfile(nextProfile);
-          setUsernameSetupComplete(profile.generalId.startsWith('test-') || Boolean(localStorage.getItem(usernameSetupKey(profile.generalId))));
+          setUsernameSetupComplete(Boolean(localStorage.getItem(usernameSetupKey(profile.generalId))));
           setAuthenticated(true);
         }}
       />
@@ -66,7 +107,7 @@ export function App() {
   }
 
   if (!usernameSetupComplete) {
-    const profile = generalService.getProfile();
+    const profile = { ...generalService.getProfile(), generalId: localStorage.getItem('slixer_auth_active') || '' };
     return (
       <UsernameSetup
         profile={profile}

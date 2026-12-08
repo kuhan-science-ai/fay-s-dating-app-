@@ -14,79 +14,19 @@ const profileFromUser = (user: User): GeneralUserProfile => {
   const email = user.email || '';
   const username = email.split('@')[0] || (user.user_metadata?.name as string) || 'member';
   return {
-    ...TEST_ACCOUNTS[0].profile,
     generalId: user.id,
     username,
     displayName: (user.user_metadata?.full_name as string)
       || (user.user_metadata?.name as string)
       || username,
     avatarUrl: (user.user_metadata?.avatar_url as string) || null,
+    department: 'Not set',
+    batchYear: '',
+    bio: '',
+    status: 'online',
+    privacy: { showCampus: false, showDepartment: false, allowCalls: true },
   };
 };
-
-export interface TestAccountPreset {
-  id: string;
-  label: string;
-  email: string;
-  profile: GeneralUserProfile;
-}
-
-export const TEST_ACCOUNTS: TestAccountPreset[] = [
-  {
-    id: 'test-1',
-    label: 'Test 1 (Kuhan)',
-    email: 'test-1@slixer.app',
-    profile: {
-      generalId: 'test-1',
-      username: 'test_1_kuhan',
-      displayName: 'Kuhan R. (Test 1)',
-      pronouns: 'He/Him',
-      avatarUrl: null,
-      bannerUrl: null,
-      department: 'Physics',
-      batchYear: 'BS-MS 2023',
-      bio: 'Test Account 1 — General & SPL testing.',
-      status: 'online',
-      privacy: { showCampus: true, showDepartment: true, allowCalls: true },
-    },
-  },
-  {
-    id: 'test-2',
-    label: 'Test 2 (Ananya)',
-    email: 'test-2@slixer.app',
-    profile: {
-      generalId: 'test-2',
-      username: 'test_2_ananya',
-      displayName: 'Ananya S. (Test 2)',
-      pronouns: 'She/Her',
-      avatarUrl: null,
-      bannerUrl: null,
-      department: 'Biology',
-      batchYear: 'BS-MS 2022',
-      bio: 'Test Account 2 — Multi-device sync testing.',
-      status: 'online',
-      privacy: { showCampus: true, showDepartment: true, allowCalls: true },
-    },
-  },
-  {
-    id: 'test-3',
-    label: 'Test 3 (Rohan)',
-    email: 'test-3@slixer.app',
-    profile: {
-      generalId: 'test-3',
-      username: 'test_3_rohan',
-      displayName: 'Rohan V. (Test 3)',
-      pronouns: 'He/Him',
-      avatarUrl: null,
-      bannerUrl: null,
-      department: 'Chemistry',
-      batchYear: 'BS-MS 2024',
-      bio: 'Test Account 3 — Group & Global Chat testing.',
-      status: 'online',
-      privacy: { showCampus: true, showDepartment: true, allowCalls: true },
-    },
-  },
-];
 
 interface AuthPageProps {
   onAuthenticated: (profile: GeneralUserProfile) => void;
@@ -179,7 +119,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     }
 
     if (!isSupabaseConfigured || !supabase) {
-      setError('Supabase is not configured yet. Use one of the 3 Test Accounts below or configure VITE_SUPABASE_URL.');
+      setError('Supabase is not configured yet. Configure VITE_SUPABASE_URL and try again.');
       return;
     }
 
@@ -193,12 +133,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         });
         if (signUpErr) throw signUpErr;
         if (data.user) {
-          continueWithProfile({
-            ...TEST_ACCOUNTS[0].profile,
-            generalId: data.user.id,
-            username: email.split('@')[0],
-            displayName: displayName.trim() || email.split('@')[0],
-          });
+          continueWithProfile(profileFromUser(data.user));
         }
       } else {
         const { data, error: signInErr } = await supabase.auth.signInWithPassword({
@@ -207,12 +142,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         });
         if (signInErr) throw signInErr;
         if (data.user) {
-          continueWithProfile({
-            ...TEST_ACCOUNTS[0].profile,
-            generalId: data.user.id,
-            username: email.split('@')[0],
-            displayName: (data.user.user_metadata?.display_name as string) || email.split('@')[0],
-          });
+          continueWithProfile(profileFromUser(data.user));
         }
       }
     } catch (err: unknown) {
@@ -225,7 +155,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const handleGoogleSignIn = async () => {
     setError('');
     if (!isSupabaseConfigured || !supabase) {
-      setError('Google Sign-In requires Supabase OAuth configuration (VITE_SUPABASE_URL). Use a Test Account below.');
+      setError('Google Sign-In requires Supabase OAuth configuration (VITE_SUPABASE_URL).');
       return;
     }
     setLoading(true);
@@ -335,20 +265,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           {mode === 'signin' ? "Need an account? Register" : 'Already have an account? Sign In'}
         </button>
 
-        <div className="auth-divider"><span>Quick Test Accounts</span></div>
-        <div className="auth-test-grid">
-          {TEST_ACCOUNTS.map((acc) => (
-            <button
-              key={acc.id}
-              type="button"
-              className="auth-test-btn"
-              onClick={() => onAuthenticated(acc.profile)}
-            >
-              <strong>{acc.id}</strong>
-              <small>{acc.profile.displayName}</small>
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );

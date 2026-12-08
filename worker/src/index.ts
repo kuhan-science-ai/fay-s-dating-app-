@@ -1,5 +1,6 @@
 export interface Env {
   MEDIA_BUCKET?: R2Bucket;
+  CHAT_HUB: DurableObjectNamespace;
   SUPABASE_URL?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   LIVEKIT_API_KEY?: string;
@@ -12,90 +13,369 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
+const json = (data: unknown, status = 200) => Response.json(data, { status, headers: corsHeaders });
+type Profile = { id: string; auth_user_id: string; username: string; display_name: string; avatar_url: string | null };
+type User = { id: string; email?: string; user_metadata?: Record<string, unknown> };
+
+class ChatError extends Error { constructor(public status: number, message: string) { super(message); } }
+
+async function supabaseRequest<T>(env: Env, path: string, init: RequestInit = {}): Promise<T> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new ChatError(503, 'Chat storage is not configured.');
+  const response = await fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    let reason = 'Database request failed.';
+    try { const parsed = JSON.parse(body); reason = `${parsed.message || reason} ${parsed.details || ''}`; } catch { /* leave generic */ }
+    throw new ChatError(500, reason);
+  }
+  return (body ? JSON.parse(body) : []) as T;
+}
+
+async function requireUser(request: Request, env: Env): Promise<User> {
+  const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '');
+  if (!token || !env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw new ChatError(401, 'Sign in to continue.');
+  const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new ChatError(401, 'Your session is invalid. Sign in again.');
+  return await response.json() as User;
+}
+
+async function profileFor(env: Env, user: User): Promise<Profile> {
+  const rows = await supabaseRequest<Profile[]>(env, `general_profiles?auth_user_id=eq.${encodeURIComponent(user.id)}&select=*`);
+  if (!rows[0]) throw new ChatError(409, 'Choose and save your username before opening chat.');
+  return rows[0];
+}
+
+async function one<T>(env: Env, table: string, query: string): Promise<T> {
+  const rows = await supabaseRequest<T[]>(env, `${table}?${query}&limit=1`);
+  if (!rows[0]) throw new ChatError(404, 'Not found.');
+  return rows[0];
+}
+
+async function isConversationMember(env: Env, conversationId: string, profileId: string) {
+  const rows = await supabaseRequest<Array<{ profile_id: string }>>(env,
+    `general_conversation_members?conversation_id=eq.${encodeURIComponent(conversationId)}&profile_id=eq.${encodeURIComponent(profileId)}&select=profile_id`);
+  if (!rows.length) throw new ChatError(403, 'You are not a member of this conversation.');
+  return rows;
+}
+
+async function isServerMember(env: Env, serverId: string, profileId: string) {
+  const rows = await supabaseRequest<Array<{ profile_id: string; role: string }>>(env,
+    `general_server_members?server_id=eq.${encodeURIComponent(serverId)}&profile_id=eq.${encodeURIComponent(profileId)}&select=profile_id,role`);
+  if (!rows.length) throw new ChatError(403, 'Join this server to access it.');
+  return rows[0];
+}
+
+async function publish(env: Env, users: string[], event: Record<string, unknown>) {
+  const id = env.CHAT_HUB.idFromName('chat');
+  await env.CHAT_HUB.get(id).fetch('https://chat-hub/publish', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ users, event }),
+  }).catch(() => {});
+}
+
+function messageView(row: Record<string, any>) {
+  const profile = Array.isArray(row.profile) ? row.profile[0] : row.profile;
+  return {
+    id: row.id, conversationId: row.conversation_id || row.channel_id, senderId: row.sender_id,
+    senderName: profile?.display_name || 'Member', senderUsername: profile?.username || '',
+    content: row.content, createdAt: row.created_at,
+  };
+}
+
+async function handleChat(request: Request, env: Env): Promise<Response> {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api\/v1/, '');
+
+  if (path === '/general/profile' && request.method === 'PUT') {
+    const body = await request.json() as { username?: string; displayName?: string; avatarUrl?: string | null };
+    const username = (body.username || '').trim().replace(/^@+/, '').toLowerCase();
+    const displayName = (body.displayName || '').trim().slice(0, 64);
+    if (!/^[a-z0-9_]{3,24}$/.test(username) || !displayName) throw new ChatError(400, 'Enter a valid username and display name.');
+    const existing = await supabaseRequest<Profile[]>(env, `general_profiles?auth_user_id=eq.${encodeURIComponent(user.id)}&select=id`);
+    if (existing[0]) {
+      const rows = await supabaseRequest<Profile[]>(env, `general_profiles?id=eq.${existing[0].id}&select=*`, {
+        method: 'PATCH', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ username, display_name: displayName, avatar_url: body.avatarUrl || null }),
+      });
+      return json({ profile: rows[0] });
+    }
+    try {
+      const rows = await supabaseRequest<Profile[]>(env, 'general_profiles?select=*', {
+        method: 'POST', headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ auth_user_id: user.id, username, display_name: displayName, avatar_url: body.avatarUrl || null }),
+      });
+      return json({ profile: rows[0] }, 201);
+    } catch (error) {
+      if (error instanceof ChatError && /duplicate key|unique constraint/i.test(error.message)) throw new ChatError(409, 'That username is already in use. Choose another.');
+      throw error;
+    }
+  }
+  const me = await profileFor(env, user);
+
+  if (path === '/general/profile' && request.method === 'GET') return json({ profile: me });
+
+  if (path === '/general/users' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim().replace(/[,*()]/g, '').slice(0, 48);
+    if (q.length < 2) return json({ users: [] });
+    const term = encodeURIComponent(`*${q}*`);
+    const rows = await supabaseRequest<Profile[]>(env,
+      `general_profiles?or=(username.ilike.${term},display_name.ilike.${term})&id=neq.${me.id}&select=id,username,display_name,avatar_url&limit=25`);
+    return json({ users: rows.map((p) => ({ generalId: p.id, username: p.username, displayName: p.display_name, avatarUrl: p.avatar_url })) });
+  }
+
+  if (path === '/messages/conversations' && request.method === 'GET') {
+    const members = await supabaseRequest<Array<{ conversation_id: string }>>(env,
+      `general_conversation_members?profile_id=eq.${me.id}&select=conversation_id`);
+    const ids = members.map((m) => m.conversation_id);
+    if (!ids.length) return json({ conversations: [] });
+    const conversations = await supabaseRequest<Array<Record<string, any>>>(env,
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name))&order=created_at.desc`);
+    const result = conversations.map((c) => {
+      const people = (c.general_conversation_members || []).map((m: any) => m.general_profiles).filter(Boolean);
+      const peer = people.find((p: Profile) => p.auth_user_id !== user.id) || me;
+      const last = (c.general_messages || []).sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))[0];
+      return { id: c.id, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: people.map((p: Profile) => p.auth_user_id), lastMessage: last ? { ...messageView({ ...last, profile: last.general_profiles }) } : null };
+    }).sort((a, b) => (b.lastMessage?.createdAt || '').localeCompare(a.lastMessage?.createdAt || ''));
+    return json({ conversations: result });
+  }
+
+  const directMatch = path.match(/^\/messages\/direct\/([^/]+)$/);
+  if (directMatch && request.method === 'POST') {
+    const peer = await one<Profile>(env, 'general_profiles', `id=eq.${encodeURIComponent(directMatch[1])}&select=*`);
+    if (peer.id === me.id) throw new ChatError(400, 'You cannot message yourself.');
+    const memberships = await supabaseRequest<Array<{ conversation_id: string }>>(env,
+      `general_conversation_members?profile_id=eq.${me.id}&select=conversation_id`);
+    const ids = memberships.map((r) => r.conversation_id);
+    let existing: Array<{ id: string }> = [];
+    if (ids.length) existing = await supabaseRequest(env,
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,general_conversation_members!inner(profile_id)&general_conversation_members.profile_id=eq.${peer.id}`);
+    let conversationId = existing[0]?.id;
+    if (!conversationId) {
+      const [conv] = await supabaseRequest<Array<{ id: string }>>(env, 'general_conversations?select=id', {
+        method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ type: 'dm' }),
+      });
+      conversationId = conv.id;
+      await supabaseRequest(env, 'general_conversation_members', {
+        method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ conversation_id: conversationId, profile_id: me.id }, { conversation_id: conversationId, profile_id: peer.id }]),
+      });
+      await publish(env, [user.id, peer.auth_user_id], { event: 'conversation.created', conversationId });
+    }
+    return json({ conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
+  }
+
+  const dmMessages = path.match(/^\/messages\/conversations\/([^/]+)\/messages$/);
+  if (dmMessages) {
+    const conversationId = decodeURIComponent(dmMessages[1]);
+    await isConversationMember(env, conversationId, me.id);
+    if (request.method === 'GET') {
+      const rows = await supabaseRequest<Array<Record<string, any>>>(env,
+        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
+      return json({ messages: rows.map(messageView) });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json() as { content?: string };
+      const content = (body.content || '').trim();
+      if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
+      const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
+        'general_messages?select=id,conversation_id,sender_id,content,created_at,profile:general_profiles(username,display_name)', {
+          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ conversation_id: conversationId, sender_id: me.id, content }),
+        });
+      const message = messageView({ ...row, profile: { username: me.username, display_name: me.display_name } });
+      const members = await supabaseRequest<Array<{ profile_id: string; general_profiles: { auth_user_id: string } | null }>>(env,
+        `general_conversation_members?conversation_id=eq.${conversationId}&select=profile_id,general_profiles(auth_user_id)`);
+      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message });
+      return json({ message }, 201);
+    }
+  }
+
+  if (path === '/servers' && request.method === 'GET') {
+    const memberships = await supabaseRequest<Array<{ server_id: string }>>(env, `general_server_members?profile_id=eq.${me.id}&select=server_id`);
+    const ids = memberships.map((m) => m.server_id);
+    if (!ids.length) return json({ servers: [] });
+    const rows = await supabaseRequest<Array<Record<string, any>>>(env,
+      `general_servers?id=in.(${ids.join(',')})&select=id,name,general_server_members(profile_id),general_server_channels(id,name)&order=created_at.asc`);
+    return json({ servers: rows.map((s) => ({ id: s.id, name: s.name, memberCount: s.general_server_members.length, channels: s.general_server_channels })) });
+  }
+  if (path === '/servers' && request.method === 'POST') {
+    const body = await request.json() as { name?: string };
+    const name = (body.name || '').trim();
+    if (name.length < 2 || name.length > 64) throw new ChatError(400, 'Server names must be 2–64 characters.');
+    const [server] = await supabaseRequest<Array<{ id: string; name: string }>>(env, 'general_servers?select=id,name', {
+      method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ name, owner_id: me.id }),
+    });
+    await supabaseRequest(env, 'general_server_members', { method: 'POST', body: JSON.stringify({ server_id: server.id, profile_id: me.id, role: 'owner' }) });
+    const [channel] = await supabaseRequest<Array<{ id: string; name: string }>>(env, 'general_server_channels?select=id,name', {
+      method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ server_id: server.id, name: 'general' }),
+    });
+    return json({ server: { ...server, memberCount: 1, channels: [channel] } }, 201);
+  }
+  if (path === '/servers/discover' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim().replace(/[,*()]/g, '').slice(0, 48);
+    const filter = q ? `&name=ilike.${encodeURIComponent(`*${q}*`)}` : '';
+    const rows = await supabaseRequest<Array<Record<string, any>>>(env,
+      `general_servers?select=id,name,general_server_members(profile_id),general_server_channels(id,name)&order=created_at.desc&limit=30${filter}`);
+    return json({ servers: rows.map((s) => ({ id: s.id, name: s.name, memberCount: s.general_server_members.length, channels: s.general_server_channels })) });
+  }
+  const joinMatch = path.match(/^\/servers\/([^/]+)\/join$/);
+  if (joinMatch && request.method === 'POST') {
+    const serverId = decodeURIComponent(joinMatch[1]);
+    const existing = await supabaseRequest<Array<{ profile_id: string }>>(env,
+      `general_server_members?server_id=eq.${encodeURIComponent(serverId)}&profile_id=eq.${me.id}&select=profile_id`);
+    if (!existing.length) {
+      await supabaseRequest(env, 'general_server_members', { method: 'POST', body: JSON.stringify({ server_id: serverId, profile_id: me.id, role: 'member' }) });
+    }
+    const server = await one<{ id: string; name: string }>(env, 'general_servers', `id=eq.${encodeURIComponent(serverId)}&select=id,name`);
+    const channels = await supabaseRequest<Array<{ id: string; name: string }>>(env,
+      `general_server_channels?server_id=eq.${encodeURIComponent(serverId)}&select=id,name&order=created_at.asc`);
+    const count = await supabaseRequest<Array<{ profile_id: string }>>(env,
+      `general_server_members?server_id=eq.${encodeURIComponent(serverId)}&select=profile_id`);
+    return json({ server: { ...server, memberCount: count.length, channels } });
+  }
+
+  const channelsMatch = path.match(/^\/servers\/([^/]+)\/channels$/);
+  if (channelsMatch) {
+    const serverId = decodeURIComponent(channelsMatch[1]);
+    const membership = await isServerMember(env, serverId, me.id);
+    if (request.method === 'GET') {
+      const channels = await supabaseRequest<Array<{ id: string; name: string }>>(env, `general_server_channels?server_id=eq.${serverId}&select=id,name&order=created_at.asc`);
+      return json({ channels });
+    }
+    if (request.method === 'POST') {
+      if (membership.role !== 'owner') throw new ChatError(403, 'Only the server owner can add channels.');
+      const body = await request.json() as { name?: string };
+      const name = (body.name || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 64);
+      if (!name) throw new ChatError(400, 'Enter a channel name.');
+      const [channel] = await supabaseRequest<Array<{ id: string; name: string }>>(env, 'general_server_channels?select=id,name', {
+        method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ server_id: serverId, name }),
+      });
+      return json({ channel }, 201);
+    }
+  }
+
+  const serverMsgs = path.match(/^\/servers\/channels\/([^/]+)\/messages$/);
+  if (serverMsgs) {
+    const channelId = decodeURIComponent(serverMsgs[1]);
+    const channel = await one<{ id: string; server_id: string }>(env, 'general_server_channels', `id=eq.${encodeURIComponent(channelId)}&select=*`);
+    await isServerMember(env, channel.server_id, me.id);
+    if (request.method === 'GET') {
+      const rows = await supabaseRequest<Array<Record<string, any>>>(env,
+        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
+      return json({ messages: rows.map(messageView) });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json() as { content?: string };
+      const content = (body.content || '').trim();
+      if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
+      const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
+        'general_server_messages?select=id,channel_id,sender_id,content,created_at', {
+          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ channel_id: channelId, sender_id: me.id, content }),
+        });
+      const message = messageView({ ...row, profile: { username: me.username, display_name: me.display_name } });
+      const members = await supabaseRequest<Array<{ general_profiles: { auth_user_id: string } | null }>>(env,
+        `general_server_members?server_id=eq.${channel.server_id}&select=general_profiles(auth_user_id)`);
+      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message });
+      return json({ message }, 201);
+    }
+  }
+  throw new ChatError(404, 'Chat route not found.');
+}
+
+export class ChatHub {
+  private sockets = new Map<WebSocket, string>();
+  constructor(private ctx: DurableObjectState) {
+    for (const socket of ctx.getWebSockets()) {
+      const attachment = socket.deserializeAttachment() as { userId?: string } | null;
+      if (attachment?.userId) this.sockets.set(socket, attachment.userId);
+    }
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/publish' && request.method === 'POST') {
+      const body = await request.json() as { users: string[]; event: unknown };
+      const allowed = new Set(body.users);
+      for (const [socket, userId] of this.sockets) {
+        if (allowed.has(userId)) { try { socket.send(JSON.stringify(body.event)); } catch { this.sockets.delete(socket); } }
+      }
+      return new Response('ok');
+    }
+    if (url.pathname === '/connect') {
+      const userId = url.searchParams.get('userId');
+      if (!userId) return new Response('Unauthorized', { status: 401 });
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ userId });
+      this.sockets.set(server, userId);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    return new Response('Not found', { status: 404 });
+  }
+  webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+    if (message === 'ping' || message === JSON.stringify({ event: 'ping' })) socket.send(JSON.stringify({ event: 'pong' }));
+  }
+  webSocketClose(socket: WebSocket) { this.sockets.delete(socket); }
+  webSocketError(socket: WebSocket) { this.sockets.delete(socket); }
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: corsHeaders });
-    }
-
+    if (request.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
     const url = new URL(request.url);
-
-    if (url.pathname === '/api/health') {
-      return Response.json(
-        {
-          ok: true,
-          service: 'slixer-backend',
-          r2Configured: Boolean(env.MEDIA_BUCKET),
-          supabaseConfigured: Boolean(env.SUPABASE_URL),
-          livekitConfigured: Boolean(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET),
-        },
-        { headers: corsHeaders }
-      );
-    }
-
-    if (url.pathname === '/api/upload' && request.method === 'POST') {
-      if (!env.MEDIA_BUCKET) {
-        return Response.json({ error: 'R2 storage not enabled yet' }, { status: 501, headers: corsHeaders });
+    try {
+      if (url.pathname === '/api/health') return json({ ok: true, service: 'slixer-backend', r2Configured: Boolean(env.MEDIA_BUCKET), supabaseConfigured: Boolean(env.SUPABASE_URL), livekitConfigured: Boolean(env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET), chatRealtimeConfigured: Boolean(env.CHAT_HUB) });
+      if (url.pathname === '/api/v1/realtime') {
+        if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return json({ error: 'WebSocket upgrade required.' }, 426);
+        const token = url.searchParams.get('token');
+        if (!token) throw new ChatError(401, 'Sign in to connect.');
+        const user = await requireUser(new Request(request.url, { headers: { Authorization: `Bearer ${token}` } }), env);
+        const hub = env.CHAT_HUB.get(env.CHAT_HUB.idFromName('chat'));
+        return hub.fetch(`https://chat-hub/connect?userId=${encodeURIComponent(user.id)}`, { headers: { Upgrade: 'websocket' } });
       }
-      const formData = await request.formData();
-      const file = formData.get('file') as File | null;
-      const folder = (formData.get('folder') as string) || 'attachments';
-      if (!file) {
-        return Response.json({ error: 'Missing file' }, { status: 400, headers: corsHeaders });
+      if (url.pathname.startsWith('/api/v1/')) return await handleChat(request, env);
+      if (url.pathname.startsWith('/api/media/') && request.method === 'GET') {
+        if (!env.MEDIA_BUCKET) return json({ error: 'R2 storage not enabled yet.' }, 501);
+        const obj = await env.MEDIA_BUCKET.get(url.pathname.replace('/api/media/', ''));
+        if (!obj) return new Response('Not found', { status: 404, headers: corsHeaders });
+        return new Response(obj.body, { headers: { ...corsHeaders, 'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000' } });
       }
-      const key = `${folder}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      await env.MEDIA_BUCKET.put(key, await file.arrayBuffer(), {
-        httpMetadata: { contentType: file.type },
-      });
-      return Response.json({ key, url: `/api/media/${key}` }, { headers: corsHeaders });
-    }
-
-    if (url.pathname.startsWith('/api/media/') && request.method === 'GET') {
-      if (!env.MEDIA_BUCKET) {
-        return Response.json({ error: 'R2 storage not enabled yet' }, { status: 501, headers: corsHeaders });
+      if (url.pathname === '/api/upload' && request.method === 'POST') {
+        if (!env.MEDIA_BUCKET) return json({ error: 'R2 storage not enabled yet.' }, 501);
+        const formData = await request.formData();
+        const file = formData.get('file') as File | null;
+        const folder = (formData.get('folder') as string) || 'attachments';
+        if (!file) return json({ error: 'Missing file.' }, 400);
+        const key = `${folder}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+        await env.MEDIA_BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+        return json({ key, url: `/api/media/${key}` });
       }
-      const key = url.pathname.replace('/api/media/', '');
-      const obj = await env.MEDIA_BUCKET.get(key);
-      if (!obj) return new Response('Not found', { status: 404, headers: corsHeaders });
-      return new Response(obj.body, {
-        headers: {
-          ...corsHeaders,
-          'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream',
-          'Cache-Control': 'public, max-age=31536000',
-        },
-      });
-    }
-
-    if (url.pathname === '/api/livekit/token' && request.method === 'POST') {
-      if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) {
-        return Response.json({ error: 'LiveKit not configured' }, { status: 500, headers: corsHeaders });
+      if (url.pathname === '/api/livekit/token' && request.method === 'POST') {
+        if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) return json({ error: 'LiveKit not configured.' }, 500);
+        const user = await requireUser(request, env);
+        const profile = await profileFor(env, user);
+        const body = await request.json().catch(() => ({})) as { room?: string };
+        const room = body.room || 'slixer-general-room';
+        const now = Math.floor(Date.now() / 1000);
+        const encode = (value: unknown) => btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+        const head = encode({ alg: 'HS256', typ: 'JWT' });
+        const payload = encode({ iss: env.LIVEKIT_API_KEY, sub: profile.id, name: profile.display_name, nbf: now, exp: now + 3600, video: { roomJoin: true, room, canPublish: true, canSubscribe: true, canPublishData: true } });
+        const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(env.LIVEKIT_API_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+        const sig = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${head}.${payload}`))))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+        return json({ token: `${head}.${payload}.${sig}`, url: env.LIVEKIT_URL || '' });
       }
-      const body = (await request.json().catch(() => ({}))) as { room?: string; identity?: string; name?: string };
-      const room = body.room || 'slixer-general-room';
-      const identity = body.identity || `user_${Date.now()}`;
-      const now = Math.floor(Date.now() / 1000);
-      const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-      const payload = btoa(JSON.stringify({
-        iss: env.LIVEKIT_API_KEY,
-        sub: identity,
-        name: body.name || identity,
-        nbf: now,
-        exp: now + 3600,
-        video: { roomJoin: true, room, canPublish: true, canSubscribe: true, canPublishData: true },
-      })).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-      const key = await crypto.subtle.importKey(
-        'raw',
-        new TextEncoder().encode(env.LIVEKIT_API_SECRET),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      );
-      const sigBuf = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${header}.${payload}`));
-      const sig = btoa(String.fromCharCode(...new Uint8Array(sigBuf))).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-      return Response.json({ token: `${header}.${payload}.${sig}`, url: env.LIVEKIT_URL || '' }, { headers: corsHeaders });
+      return json({ error: 'Not found.' }, 404);
+    } catch (error) {
+      const status = error instanceof ChatError ? error.status : 500;
+      return json({ error: error instanceof Error ? error.message : 'Unexpected server error.' }, status);
     }
-
-    return Response.json({ error: 'Not found' }, { status: 404, headers: corsHeaders });
   },
 };

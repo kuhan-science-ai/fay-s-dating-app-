@@ -53,13 +53,13 @@ const writeShared = <T>(key: string, value: T): void => {
 };
 
 export const MOCK_GENERAL_ME: GeneralUserProfile = {
-  generalId: 'gen_user_me_01',
-  username: 'kuhan_phy',
-  displayName: 'Kuhan R.',
+  generalId: '',
+  username: 'member',
+  displayName: 'Member',
   avatarUrl: null,
-  department: 'Physics',
-  batchYear: 'BS-MS 2023',
-  bio: 'Quantum optics & late-night mess chai. Building Slixer.',
+  department: '',
+  batchYear: '',
+  bio: '',
   status: 'online',
   privacy: {
     showCampus: true,
@@ -67,42 +67,6 @@ export const MOCK_GENERAL_ME: GeneralUserProfile = {
     allowCalls: true,
   },
 };
-
-export const MOCK_GENERAL_PEERS: GeneralUserProfile[] = [
-  {
-    generalId: 'gen_user_02',
-    username: 'ananya_bio',
-    displayName: 'Ananya Sharma',
-    avatarUrl: null,
-    department: 'Biology',
-    batchYear: 'BS-MS 2022',
-    bio: 'Neuroscience lab | Coffee enthusiast',
-    status: 'online',
-    privacy: { showCampus: true, showDepartment: true, allowCalls: true },
-  },
-  {
-    generalId: 'gen_user_03',
-    username: 'rohan_chem',
-    displayName: 'Rohan Verma',
-    avatarUrl: null,
-    department: 'Chemistry',
-    batchYear: 'BS-MS 2024',
-    bio: 'Organic synthesis & badminton',
-    status: 'idle',
-    privacy: { showCampus: true, showDepartment: true, allowCalls: true },
-  },
-  {
-    generalId: 'gen_user_04',
-    username: 'meera_math',
-    displayName: 'Meera Nair',
-    avatarUrl: null,
-    department: 'Mathematics',
-    batchYear: 'PhD 2023',
-    bio: 'Algebraic topology & classical music',
-    status: 'dnd',
-    privacy: { showCampus: true, showDepartment: true, allowCalls: false },
-  },
-];
 
 const DEFAULT_CONVERSATIONS: GeneralConversation[] = [];
 
@@ -138,7 +102,6 @@ export const generalService = {
   getDirectoryUsers: (): GeneralUserProfile[] => {
     const dir = readShared<GeneralUserProfile[]>('directory', []);
     const byId = new Map<string, GeneralUserProfile>();
-    for (const p of MOCK_GENERAL_PEERS) byId.set(p.generalId, p);
     for (const u of dir) byId.set(u.generalId, u);
     const meId = getActiveUserId();
     byId.delete(meId);
@@ -159,7 +122,7 @@ export const generalService = {
   isUsernameAvailable: (username: string, userId: string): boolean => {
     const normalized = username.trim().replace(/^@+/, '').toLowerCase();
     const directory = readShared<GeneralUserProfile[]>('directory', []);
-    return [...MOCK_GENERAL_PEERS, ...directory].every(
+    return directory.every(
       (user) => user.generalId === userId || user.username.toLowerCase() !== normalized
     );
   },

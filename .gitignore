@@ -26,6 +26,8 @@ android/local.properties
 *.aab
 
 # IDE / OS
+.wrangler/
+worker/.wrangler/
 .vscode/*
 !.vscode/extensions.json
 .idea/

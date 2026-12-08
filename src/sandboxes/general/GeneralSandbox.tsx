@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
-  Check,
   ChevronLeft,
   Gift,
   Hash,
   Mail,
-  Megaphone,
+  MessageCircle,
   Mic,
   MicOff,
   Palette,
@@ -16,7 +15,6 @@ import {
   Search,
   Send,
   Smile,
-  Trash2,
   UserPlus,
   Video,
   VideoOff,
@@ -24,61 +22,33 @@ import {
 } from 'lucide-react';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { ProfileModal } from './ProfileModal';
-import { generalService, MOCK_GENERAL_PEERS } from './storage';
-import { api } from '../../services/api';
-import { wsClient } from '../../services/websocket';
+import { generalService } from './storage';
+import { chatApi } from '../../services/chatApi';
 import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
 import { pushBackHandler } from '../../services/backHandler';
 import type {
-  FriendRequest,
   GeneralCallSession,
   GeneralConversation,
   GeneralMessage,
   GeneralUserProfile,
-  GlobalChatMessage,
 } from './types';
 import './GeneralSlixer.css';
 
-type NavMode = 'dms' | 'community' | 'gaming' | 'clubs';
+type NavMode = 'dms' | string;
 type ActiveChat =
   | { kind: 'dm'; id: string; title: string }
   | { kind: 'global'; id: 'global'; title: 'Global Chat' }
   | { kind: 'channel'; id: string; title: string };
 
-const SERVERS: Record<
-  Exclude<NavMode, 'dms'>,
-  { name: string; members: string; groups: { name: string; items: [string, 'hash' | 'megaphone'][] }[] }
-> = {
-  community: {
-    name: 'Slixer Community',
-    members: 'Connect backend to load members',
-    groups: [
-      { name: '💬 COMMUNITY', items: [['general', 'hash'], ['global-chat', 'hash']] },
-    ],
-  },
-  gaming: {
-    name: 'Gaming Hub',
-    members: 'Connect backend to load members',
-    groups: [],
-  },
-  clubs: {
-    name: 'Student Clubs',
-    members: 'Connect backend to load members',
-    groups: [],
-  },
-};
+type GeneralServer = { id: string; name: string; memberCount: number; channels: Array<{ id: string; name: string }> };
 
 export const GeneralSandbox: React.FC = () => {
   const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
-  const [conversations, setConversations] = useState<GeneralConversation[]>(() =>
-    generalService.getConversations()
-  );
+  const [conversations, setConversations] = useState<GeneralConversation[]>([]);
   const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
   const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
-  const [globalMessages, setGlobalMessages] = useState<GlobalChatMessage[]>(() =>
-    generalService.getGlobalMessages()
-  );
+  const [globalMessages] = useState<GeneralMessage[]>([]);
   const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>({});
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<{ sender: string; text: string } | null>(null);
@@ -86,26 +56,22 @@ export const GeneralSandbox: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme());
   const [profileModal, setProfileModal] = useState<{ mode: 'self' | 'other'; user: GeneralUserProfile } | null>(null);
-  const [friends, setFriends] = useState<GeneralUserProfile[]>(() => generalService.getFriends());
-  const [incomingRequests, setIncomingRequests] = useState<FriendRequest[]>(() =>
-    generalService.getIncomingRequests()
-  );
-  const [outgoingIds, setOutgoingIds] = useState<string[]>(() =>
-    generalService.getOutgoingRequestIds()
-  );
   const [showAddFriendsModal, setShowAddFriendsModal] = useState(false);
-  const [showRequestsModal, setShowRequestsModal] = useState(false);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
+  const [friendSearchResults, setFriendSearchResults] = useState<GeneralUserProfile[]>([]);
+  const [servers, setServers] = useState<GeneralServer[]>([]);
+  const [showCreateServer, setShowCreateServer] = useState(false);
+  const [showServerDirectory, setShowServerDirectory] = useState(false);
+  const [showServerActions, setShowServerActions] = useState(false);
+  const [discoveredServers, setDiscoveredServers] = useState<GeneralServer[]>([]);
+  const [serverSearch, setServerSearch] = useState('');
+  const [serverName, setServerName] = useState('');
+  const [showCreateChannel, setShowCreateChannel] = useState(false);
+  const [channelName, setChannelName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [searchingPeople, setSearchingPeople] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
-
-  const refreshSocialState = () => {
-    setFriends(generalService.getFriends());
-    setConversations(generalService.getConversations());
-    setIncomingRequests(generalService.getIncomingRequests());
-    setOutgoingIds(generalService.getOutgoingRequestIds());
-  };
-
-  const friendSearchResults = generalService.searchUsers(friendSearchQuery);
 
   useEffect(() => {
     if (!activeChat) return;
@@ -132,12 +98,15 @@ export const GeneralSandbox: React.FC = () => {
   }, [showAddFriendsModal]);
 
   useEffect(() => {
-    if (!showRequestsModal) return;
+    if (!showServerActions && !showServerDirectory && !showCreateServer && !showCreateChannel) return;
     return pushBackHandler(() => {
-      setShowRequestsModal(false);
+      if (showCreateChannel) setShowCreateChannel(false);
+      else if (showCreateServer) setShowCreateServer(false);
+      else if (showServerDirectory) setShowServerDirectory(false);
+      else setShowServerActions(false);
       return true;
     });
-  }, [showRequestsModal]);
+  }, [showServerActions, showServerDirectory, showCreateServer, showCreateChannel]);
 
   useEffect(() => {
     if (!profileModal) return;
@@ -148,20 +117,61 @@ export const GeneralSandbox: React.FC = () => {
   }, [profileModal]);
 
   useEffect(() => {
-    // Sync conversations & friend requests from NEXUS backend when available
-    api.listConversations()
-      .then((rows) => {
-        if (Array.isArray(rows) && rows.length > 0) {
-          setConversations(rows);
-        }
-      })
-      .catch(() => {
-        // Backend not hosted yet; keep local cache
-      });
-    if (activeChat?.kind === 'dm') {
-      setDmMessages(generalService.getMessages(activeChat.id));
-    }
-  }, [activeChat]);
+    chatApi.conversations().then(({ conversations: rows }) => setConversations(rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 })))).catch((error) => setChatError(error.message));
+    chatApi.servers().then(({ servers: rows }) => setServers(rows)).catch((error) => setChatError(error.message));
+    let socket: WebSocket | null = null;
+    let retryTimer: number | undefined;
+    let disposed = false;
+    const connect = async () => {
+      try {
+        const socketUrl = await chatApi.socketUrl();
+        if (disposed) return;
+        socket = new WebSocket(socketUrl);
+        socket.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.event === 'message.new' && data.message) {
+              const msg = data.message as GeneralMessage;
+              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => old.some((m) => m.id === msg.id) ? old : [...old, msg]);
+              if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...(old[activeChat.id] || []).filter((m) => m.id !== msg.id), msg] }));
+              chatApi.conversations().then(({ conversations: rows }) => setConversations(rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 })))).catch(() => {});
+            }
+          } catch { /* ignore malformed events */ }
+        };
+        socket.onclose = () => { if (!disposed) retryTimer = window.setTimeout(connect, 2000); };
+      } catch { if (!disposed) retryTimer = window.setTimeout(connect, 3000); }
+    };
+    void connect();
+    return () => { disposed = true; if (retryTimer) window.clearTimeout(retryTimer); socket?.close(); };
+  }, [activeChat?.id, activeChat?.kind]);
+
+  useEffect(() => {
+    if (!activeChat) return;
+    if (activeChat.kind === 'dm') chatApi.messages(activeChat.id).then(({ messages }) => setDmMessages(messages)).catch((error) => setChatError(error.message));
+    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: messages }))).catch((error) => setChatError(error.message));
+    if (activeChat.kind === 'global') setChatError('Global chat is temporarily unavailable while the authenticated chat service is enabled.');
+  }, [activeChat?.id, activeChat?.kind]);
+
+  useEffect(() => {
+    if (!showAddFriendsModal) return;
+    const query = friendSearchQuery.trim();
+    setFriendSearchResults([]);
+    if (query.length < 2) { setSearchingPeople(false); return; }
+    const timer = window.setTimeout(() => {
+      setSearchingPeople(true);
+      chatApi.searchUsers(query)
+        .then(({ users }) => setFriendSearchResults(users.map((u) => ({ ...profile, ...u, status: 'offline' as const, privacy: profile.privacy }))))
+        .catch((error) => setChatError(error.message))
+        .finally(() => setSearchingPeople(false));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [friendSearchQuery, showAddFriendsModal]);
+
+  useEffect(() => {
+    if (!showServerDirectory) return;
+    const timer = window.setTimeout(() => chatApi.discoverServers(serverSearch.trim()).then(({ servers: rows }) => setDiscoveredServers(rows)).catch((error) => setChatError(error.message)), 200);
+    return () => window.clearTimeout(timer);
+  }, [serverSearch, showServerDirectory]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -176,36 +186,25 @@ export const GeneralSandbox: React.FC = () => {
       return tB.localeCompare(tA);
     });
 
-  const handleSend = (e: React.FormEvent) => {
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputText.trim();
     if (!trimmed || !activeChat) return;
 
-    if (activeChat.kind === 'dm') {
-      const sent = generalService.sendMessage(activeChat.id, trimmed, null);
-      setDmMessages((prev) => [...prev, sent]);
-      setConversations(generalService.getConversations());
-    } else if (activeChat.kind === 'global') {
-      const sent = generalService.sendGlobalMessage(trimmed);
-      setGlobalMessages((prev) => [...prev, sent]);
-    } else {
-      const msg: GeneralMessage = {
-        id: `chan_${Date.now()}`,
-        conversationId: activeChat.id,
-        senderId: profile.generalId,
-        senderName: profile.displayName,
-        senderUsername: profile.username,
-        content: trimmed,
-        createdAt: new Date().toISOString(),
-        replyPreview: replyTo ? `${replyTo.sender}: ${replyTo.text}` : null,
-      };
-      setChannelMessages((prev) => ({
-        ...prev,
-        [activeChat.id]: [...(prev[activeChat.id] ?? []), msg],
-      }));
-    }
-    setInputText('');
-    setReplyTo(null);
+    setBusy(true); setChatError('');
+    try {
+      if (activeChat.kind === 'dm') {
+        const { message } = await chatApi.sendMessage(activeChat.id, trimmed);
+        setDmMessages((prev) => [...prev.filter((m) => m.id !== message.id), message]);
+      } else if (activeChat.kind === 'channel') {
+        const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed);
+        setChannelMessages((prev) => ({ ...prev, [activeChat.id]: [...(prev[activeChat.id] ?? []).filter((m) => m.id !== message.id), message] }));
+      } else {
+        throw new Error('Global chat is temporarily unavailable.');
+      }
+      setInputText(''); setReplyTo(null);
+    } catch (error) { setChatError(error instanceof Error ? error.message : 'Message could not be sent.'); }
+    finally { setBusy(false); }
   };
 
   const startCall = (title: string, mode: GeneralCallSession['mode']) => {
@@ -223,7 +222,7 @@ export const GeneralSandbox: React.FC = () => {
 
   if (activeCall) {
     return (
-      <div className="mobile-call-overlay">
+    <div className="mobile-call-overlay">
         <div className="mobile-call-header">
           <span className="sandbox-badge general">GENERAL • {activeCall.mode.replace('_', ' ').toUpperCase()}</span>
           <h2>{activeCall.title}</h2>
@@ -286,17 +285,7 @@ export const GeneralSandbox: React.FC = () => {
             text: gm.content,
             reply: null,
           }))
-        : (channelMessages[activeChat.id] ?? [
-            {
-              id: 'welcome',
-              conversationId: activeChat.id,
-              senderId: 'sys',
-              senderName: 'Slixer Bot',
-              senderUsername: 'bot',
-              content: `Welcome to #${activeChat.title}! Start the conversation.`,
-              createdAt: new Date().toISOString(),
-            },
-          ]).map((m) => ({
+        : (channelMessages[activeChat.id] ?? []).map((m) => ({
             id: m.id,
             sender: m.senderName,
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
@@ -320,8 +309,10 @@ export const GeneralSandbox: React.FC = () => {
               style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, cursor: activeChat.kind === 'dm' ? 'pointer' : 'default' }}
               onClick={() => {
                 if (activeChat.kind === 'dm') {
-                  const peer = MOCK_GENERAL_PEERS.find((p) => p.displayName === activeChat.title) ?? MOCK_GENERAL_PEERS[0];
-                  setProfileModal({ mode: 'other', user: peer });
+                  const peer = conversations.find((c) => c.id === activeChat.id);
+                  const peerId = peer?.memberIds.find((id) => id !== profile.generalId);
+                  const result = friendSearchResults.find((u) => u.generalId === peerId);
+                  if (result) setProfileModal({ mode: 'other', user: result });
                 }
               }}
             >
@@ -386,171 +377,12 @@ export const GeneralSandbox: React.FC = () => {
               />
               <button type="button" aria-label="Gift"><Gift size={20} /></button>
               <button type="button" aria-label="Emoji"><Smile size={20} /></button>
-              <button type="submit" aria-label="Send"><Send size={20} /></button>
+              <button type="submit" aria-label="Send" disabled={busy}><Send size={20} /></button>
             </form>
           </div>
         </section>
 
-        {showAddFriendsModal && (
-        <div className="slixer-modal-backdrop" onClick={() => setShowAddFriendsModal(false)}>
-          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="slixer-modal-header">
-              <h3>Find Friends</h3>
-              <button type="button" onClick={() => setShowAddFriendsModal(false)} aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <input
-                type="text"
-                value={friendSearchQuery}
-                onChange={(e) => setFriendSearchQuery(e.target.value)}
-                placeholder="Search by username or name..."
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  background: 'rgba(255,255,255,0.06)',
-                  color: 'inherit',
-                }}
-              />
-              {friendSearchResults.length === 0 ? (
-                <p style={{ opacity: 0.7, fontSize: 13 }}>No matching users found.</p>
-              ) : (
-                friendSearchResults.map((user) => {
-                  const isFriend = friends.some((f) => f.generalId === user.generalId);
-                  const isRequested = outgoingIds.includes(user.generalId);
-                  return (
-                    <div
-                      key={user.generalId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        background: 'rgba(255,255,255,0.04)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <ProfileAvatar name={user.displayName} size={36} />
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: 14 }}>{user.displayName}</div>
-                          <div style={{ fontSize: 12, opacity: 0.7 }}>@{user.username}</div>
-                        </div>
-                      </div>
-                      {isFriend ? (
-                        <span style={{ fontSize: 12, opacity: 0.7 }}>Friends</span>
-                      ) : isRequested ? (
-                        <span style={{ fontSize: 12, opacity: 0.7 }}>Requested</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="slixer-act-btn accent"
-                          onClick={() => {
-                            generalService.sendFriendRequest(user);
-                            refreshSocialState();
-                          }}
-                        >
-                          <UserPlus size={14} />
-                          <span>Add</span>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showRequestsModal && (
-        <div className="slixer-modal-backdrop" onClick={() => setShowRequestsModal(false)}>
-          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="slixer-modal-header">
-              <h3>Friend Requests ({incomingRequests.length})</h3>
-              <button type="button" onClick={() => setShowRequestsModal(false)} aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {incomingRequests.length === 0 ? (
-                <p style={{ opacity: 0.7, fontSize: 13 }}>No pending friend requests.</p>
-              ) : (
-                incomingRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: 'rgba(255,255,255,0.04)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <ProfileAvatar name={req.fromUser.displayName} size={36} />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 14 }}>{req.fromUser.displayName}</div>
-                        <div style={{ fontSize: 12, opacity: 0.7 }}>@{req.fromUser.username}</div>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        aria-label="Accept friend request"
-                        title="Accept"
-                        onClick={() => {
-                          generalService.acceptFriendRequest(req.id);
-                          refreshSocialState();
-                        }}
-                        style={{
-                          background: '#22c55e',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 6,
-                          padding: '6px 8px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <Check size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Decline friend request"
-                        title="Decline"
-                        onClick={() => {
-                          generalService.declineFriendRequest(req.id);
-                          refreshSocialState();
-                        }}
-                        style={{
-                          background: '#ef4444',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 6,
-                          padding: '6px 8px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+        {chatError && <div role="alert" style={{ position: 'absolute', left: 12, right: 12, bottom: 78, zIndex: 20, padding: '10px 12px', borderRadius: 10, background: 'rgba(127, 29, 29, 0.96)', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>{chatError}<button type="button" aria-label="Dismiss" onClick={() => setChatError('')}><X size={16} /></button></div>}
 
       {profileModal && (
           <ProfileModal
@@ -561,9 +393,10 @@ export const GeneralSandbox: React.FC = () => {
               setProfile(updated);
               generalService.saveProfile(updated);
             }}
-            onMessagePeer={(peer) => {
+          onMessagePeer={async (peer) => {
               setProfileModal(null);
-              setActiveChat({ kind: 'dm', id: 'gen_conv_dm_01', title: peer.displayName });
+            try { const { conversation } = await chatApi.openDm(peer.generalId); setActiveChat({ kind: 'dm', id: conversation.id, title: peer.displayName }); }
+            catch (error) { setChatError(error instanceof Error ? error.message : 'Could not start chat.'); }
             }}
             onCallPeer={(peer) => {
               setProfileModal(null);
@@ -575,7 +408,7 @@ export const GeneralSandbox: React.FC = () => {
     );
   }
 
-  const currentServer = navMode !== 'dms' ? SERVERS[navMode] : null;
+  const currentServer = servers.find((server) => server.id === navMode) ?? null;
 
   return (
     <div className="slixer-general-shell">
@@ -589,6 +422,8 @@ export const GeneralSandbox: React.FC = () => {
         >
           ●
         </button>
+        {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
+        <button type="button" className="slixer-rail-btn add-srv" aria-label="Create or join a server" title="Create or join a server" onClick={() => setShowServerActions(true)}><Plus size={23} /></button>
         <div className="slixer-rail-divider" />
         <div className="slixer-rail-spacer" />
       </aside>
@@ -598,37 +433,23 @@ export const GeneralSandbox: React.FC = () => {
         <header className="slixer-panel-header">
           {navMode === 'dms' ? (
             <>
-              <h1>Messages</h1>
+              <div className="slixer-messages-title"><h1>Messages</h1><span>Private chats with people</span></div>
               <div className="slixer-panel-actions">
-                <button type="button" className="slixer-act-btn" aria-label="Search">
-                  <Search size={18} />
-                </button>
                 <button
                   type="button"
-                  className="slixer-act-btn"
-                  aria-label="Requests"
+                  className="slixer-act-btn slixer-find-people"
                   onClick={() => {
-                    refreshSocialState();
-                    setShowRequestsModal(true);
-                  }}
-                >
-                  <Mail size={16} />
-                  <span>{incomingRequests.length}</span>
-                </button>
-                <button
-                  type="button"
-                  className="slixer-act-btn"
-                  onClick={() => {
-                    refreshSocialState();
                     setFriendSearchQuery('');
+                    setFriendSearchResults([]);
+                    setChatError('');
                     setShowAddFriendsModal(true);
                   }}
                 >
                   <UserPlus size={16} />
-                  <span>Add Friends</span>
+                  <span>Find people</span>
                 </button>
-                <button type="button" className="slixer-act-btn accent" aria-label="New message">
-                  <Plus size={20} />
+                <button type="button" className="slixer-act-btn accent slixer-new-chat" aria-label="New message" title="New message" onClick={() => { setFriendSearchQuery(''); setFriendSearchResults([]); setShowAddFriendsModal(true); }}>
+                  <MessageCircle size={19} />
                 </button>
               </div>
             </>
@@ -636,14 +457,14 @@ export const GeneralSandbox: React.FC = () => {
             currentServer && (
               <div className="slixer-server-heading">
                 <h2>{currentServer.name}</h2>
-                <p>{currentServer.members}</p>
+                <p>{currentServer.memberCount} members</p>
                 <div className="slixer-server-search">
                   <button type="button" className="search-wide">
                     <Search size={16} />
                     <span>Search</span>
                   </button>
-                  <button type="button" className="invite" aria-label="Invite">
-                    <UserPlus size={18} />
+                  <button type="button" className="invite" aria-label="Add channel" onClick={() => { setChannelName(''); setShowCreateChannel(true); }}>
+                    <Plus size={18} />
                   </button>
                 </div>
               </div>
@@ -654,23 +475,9 @@ export const GeneralSandbox: React.FC = () => {
         <div className="slixer-nav-content">
           {navMode === 'dms' ? (
             <>
-              {/* Global Chat directly below top DM controls */}
-              <button
-                type="button"
-                className="slixer-nav-row global-entry"
-                onClick={() => setActiveChat({ kind: 'global', id: 'global', title: 'Global Chat' })}
-              >
-                <ProfileAvatar name="#" size={42} />
-                <div className="slixer-row-copy">
-                  <strong>Global Chat</strong>
-                  <span>Community-wide conversation</span>
-                </div>
-                <span className="slixer-row-time">LIVE</span>
-              </button>
-
               <div className="slixer-section-label">DIRECT MESSAGES</div>
+              {sortedConversations.length === 0 && <p className="helper-text">No conversations yet. Search for a real user to start one.</p>}
               {sortedConversations.map((conv) => {
-                const peerId = conv.memberIds.find((id) => id !== profile.generalId);
                 return (
                   <div key={conv.id} className="slixer-nav-row" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
@@ -692,41 +499,23 @@ export const GeneralSandbox: React.FC = () => {
                           })
                         : ''}
                     </span>
-                    {peerId && (
-                      <button
-                        type="button"
-                        aria-label={`Remove ${conv.title}`}
-                        title="Remove contact"
-                        onClick={() => {
-                          generalService.removeFriend(peerId);
-                          refreshSocialState();
-                        }}
-                        style={{ background: 'none', border: 'none', color: 'var(--text-muted, #94a3b8)', cursor: 'pointer', padding: 4 }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
                   </div>
                 );
               })}
             </>
           ) : (
-            currentServer?.groups.map((g) => (
-              <div key={g.name}>
-                <div className="slixer-section-label">{g.name} ⌄</div>
-                {g.items.map(([name, type]) => (
+            currentServer?.channels.map((channel) => (
+              <div key={channel.id}>
                   <button
-                    key={name}
                     type="button"
                     className="slixer-nav-row"
-                    onClick={() => setActiveChat({ kind: 'channel', id: `${navMode}_${name}`, title: name })}
+                    onClick={() => setActiveChat({ kind: 'channel', id: channel.id, title: channel.name })}
                   >
-                    {type === 'hash' ? <Hash size={20} /> : <Megaphone size={20} />}
+                    <Hash size={20} />
                     <div className="slixer-row-copy">
-                      <strong>{name}</strong>
+                      <strong>{channel.name}</strong>
                     </div>
                   </button>
-                ))}
               </div>
             ))
           )}
@@ -758,6 +547,72 @@ export const GeneralSandbox: React.FC = () => {
           <Bell size={18} />
         </button>
       </footer>
+
+      {chatError && <div className="chat-inline-error" role="status">{chatError}<button type="button" aria-label="Dismiss" onClick={() => setChatError('')}><X size={14} /></button></div>}
+      {showServerActions && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowServerActions(false)}>
+          <section className="slixer-modal server-actions-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header"><div><h3>Servers</h3><p>Build a space or find one to join.</p></div><button type="button" onClick={() => setShowServerActions(false)} aria-label="Close"><X size={18} /></button></div>
+            <div className="server-action-grid">
+              <button type="button" className="server-action-card" onClick={() => { setServerName(''); setShowServerActions(false); setShowCreateServer(true); }}><span className="server-action-icon"><Plus size={21} /></span><strong>Create a server</strong><small>Start a space for your friends</small></button>
+              <button type="button" className="server-action-card" onClick={() => { setServerSearch(''); setShowServerActions(false); setShowServerDirectory(true); }}><span className="server-action-icon"><Search size={20} /></span><strong>Find a server</strong><small>Browse spaces to join</small></button>
+            </div>
+          </section>
+        </div>
+      )}
+      {showServerDirectory && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowServerDirectory(false)}>
+          <section className="slixer-modal directory-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header"><div><h3>Find a server</h3><p>Search public spaces and join the conversation.</p></div><button type="button" onClick={() => setShowServerDirectory(false)} aria-label="Close"><X size={18} /></button></div>
+            <label className="chat-search-field"><Search size={17} /><input autoFocus value={serverSearch} onChange={(e) => setServerSearch(e.target.value)} placeholder="Search servers" /></label>
+            <div className="directory-results">
+              {discoveredServers.filter((server) => !servers.some((mine) => mine.id === server.id)).map((server) => (
+                <article className="directory-result" key={server.id}><ProfileAvatar name={server.name} size={44} /><div className="directory-result-copy"><strong>{server.name}</strong><span>{server.memberCount} members · {server.channels.length} channels</span></div><button type="button" className="chat-secondary-btn" disabled={busy} onClick={async () => { setBusy(true); setChatError(''); try { const { server: joined } = await chatApi.joinServer(server.id); setServers((old) => [...old, joined]); setNavMode(joined.id); setActiveChat(null); setShowServerDirectory(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not join server.'); } finally { setBusy(false); } }}>Join</button></article>
+              ))}
+              {discoveredServers.filter((server) => !servers.some((mine) => mine.id === server.id)).length === 0 && <div className="directory-empty"><span className="server-action-icon"><Search size={20} /></span><strong>No servers found</strong><p>Try another search, or create a server and invite people to join.</p></div>}
+            </div>
+          </section>
+        </div>
+      )}
+      {showCreateServer && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowCreateServer(false)}>
+          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setChatError(''); try { const { server } = await chatApi.createServer(serverName.trim()); setServers((old) => [...old, server]); setNavMode(server.id); setActiveChat(null); setShowCreateServer(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not create server.'); } finally { setBusy(false); } }} onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header"><div><h3>Create your server</h3><p>Your group gets a home of its own.</p></div><button type="button" onClick={() => setShowCreateServer(false)} aria-label="Close"><X size={18} /></button></div>
+            <div className="server-create-preview"><span className="server-action-icon"><Hash size={21} /></span><div><strong>A place for your group</strong><span>We’ll add a #general channel so you can start chatting right away.</span></div></div>
+            <label className="server-form-label" htmlFor="server-name">Server name</label><input id="server-name" className="chat-form-input" autoFocus value={serverName} onChange={(e) => setServerName(e.target.value)} minLength={2} maxLength={64} placeholder="e.g. Friday Game Night" />
+            <div className="server-form-footer"><span>{serverName.trim().length}/64</span><button type="submit" className="chat-primary-btn" disabled={busy || serverName.trim().length < 2}>{busy ? 'Creating…' : <><Plus size={17} /> Create server</>}</button></div>
+          </form>
+        </div>
+      )}
+      {showCreateChannel && currentServer && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowCreateChannel(false)}>
+          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); setBusy(true); try { const { channel } = await chatApi.createChannel(currentServer.id, channelName); setServers((old) => old.map((server) => server.id === currentServer.id ? { ...server, channels: [...server.channels, channel] } : server)); setShowCreateChannel(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not create channel.'); } finally { setBusy(false); } }} onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header"><div><h3>Add a channel</h3><p>Create a new room in {currentServer.name}.</p></div><button type="button" onClick={() => setShowCreateChannel(false)} aria-label="Close"><X size={18} /></button></div>
+            <label className="server-form-label" htmlFor="channel-name">Channel name</label><input id="channel-name" className="chat-form-input" autoFocus value={channelName} onChange={(e) => setChannelName(e.target.value)} maxLength={64} placeholder="project-chat" />
+            <div className="server-form-footer"><span>Letters, numbers, and hyphens</span><button type="submit" className="chat-primary-btn" disabled={busy || !channelName.trim()}>{busy ? 'Adding…' : 'Add channel'}</button></div>
+          </form>
+        </div>
+      )}
+      {showAddFriendsModal && (
+        <div className="slixer-modal-backdrop" onClick={() => setShowAddFriendsModal(false)}>
+          <section className="slixer-modal people-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="slixer-modal-header"><div><h3>Find people</h3><p>Search by username to start a private chat.</p></div><button type="button" onClick={() => setShowAddFriendsModal(false)} aria-label="Close"><X size={18} /></button></div>
+            <label className="chat-search-field"><Search size={17} /><input autoFocus value={friendSearchQuery} onChange={(e) => setFriendSearchQuery(e.target.value)} placeholder="Search name or @username" /></label>
+            <div className="directory-results people-results">
+              {friendSearchQuery.trim().length < 2 && <div className="directory-empty"><span className="server-action-icon"><UserPlus size={20} /></span><strong>Find your people</strong><p>Type at least 2 characters to search real Slixer users.</p></div>}
+              {searchingPeople && <div className="directory-loading">Searching users…</div>}
+              {!searchingPeople && friendSearchQuery.trim().length >= 2 && friendSearchResults.length === 0 && <div className="directory-empty"><span className="server-action-icon"><Search size={20} /></span><strong>No users found</strong><p>Check the spelling or try their exact username.</p></div>}
+              {friendSearchResults.map((user) => (
+                <article className="directory-result" key={user.generalId}>
+                  <ProfileAvatar name={user.displayName} user={{ avatar_url: user.avatarUrl }} size={44} />
+                  <div className="directory-result-copy"><strong>{user.displayName}</strong><span>@{user.username}</span></div>
+                  <button type="button" className="chat-secondary-btn" disabled={busy} onClick={async () => { setBusy(true); setChatError(''); try { const { conversation } = await chatApi.openDm(user.generalId); setConversations((old) => [{ ...conversation, type: 'dm', unreadCount: 0 }, ...old.filter((item) => item.id !== conversation.id)]); setActiveChat({ kind: 'dm', id: conversation.id, title: conversation.title }); setShowAddFriendsModal(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not start chat.'); } finally { setBusy(false); } }}><MessageCircle size={16} /><span>Message</span></button>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
 
       {settingsOpen && (
         <div className="appearance-modal-backdrop" onClick={() => setSettingsOpen(false)}>
@@ -804,167 +659,6 @@ export const GeneralSandbox: React.FC = () => {
           </div>
         </div>
       )}
-      {showAddFriendsModal && (
-        <div className="slixer-modal-backdrop" onClick={() => setShowAddFriendsModal(false)}>
-          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="slixer-modal-header">
-              <h3>Find Friends</h3>
-              <button type="button" onClick={() => setShowAddFriendsModal(false)} aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <input
-                type="text"
-                value={friendSearchQuery}
-                onChange={(e) => setFriendSearchQuery(e.target.value)}
-                placeholder="Search by username or name..."
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  background: 'rgba(255,255,255,0.06)',
-                  color: 'inherit',
-                }}
-              />
-              {friendSearchResults.length === 0 ? (
-                <p style={{ opacity: 0.7, fontSize: 13 }}>No matching users found.</p>
-              ) : (
-                friendSearchResults.map((user) => {
-                  const isFriend = friends.some((f) => f.generalId === user.generalId);
-                  const isRequested = outgoingIds.includes(user.generalId);
-                  return (
-                    <div
-                      key={user.generalId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        background: 'rgba(255,255,255,0.04)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <ProfileAvatar name={user.displayName} size={36} />
-                        <div>
-                          <div style={{ fontWeight: 600, fontSize: 14 }}>{user.displayName}</div>
-                          <div style={{ fontSize: 12, opacity: 0.7 }}>@{user.username}</div>
-                        </div>
-                      </div>
-                      {isFriend ? (
-                        <span style={{ fontSize: 12, opacity: 0.7 }}>Friends</span>
-                      ) : isRequested ? (
-                        <span style={{ fontSize: 12, opacity: 0.7 }}>Requested</span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="slixer-act-btn accent"
-                          onClick={() => {
-                            generalService.sendFriendRequest(user);
-                            refreshSocialState();
-                          }}
-                        >
-                          <UserPlus size={14} />
-                          <span>Add</span>
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showRequestsModal && (
-        <div className="slixer-modal-backdrop" onClick={() => setShowRequestsModal(false)}>
-          <div className="slixer-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="slixer-modal-header">
-              <h3>Friend Requests ({incomingRequests.length})</h3>
-              <button type="button" onClick={() => setShowRequestsModal(false)} aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="slixer-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {incomingRequests.length === 0 ? (
-                <p style={{ opacity: 0.7, fontSize: 13 }}>No pending friend requests.</p>
-              ) : (
-                incomingRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: 'rgba(255,255,255,0.04)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <ProfileAvatar name={req.fromUser.displayName} size={36} />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 14 }}>{req.fromUser.displayName}</div>
-                        <div style={{ fontSize: 12, opacity: 0.7 }}>@{req.fromUser.username}</div>
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        aria-label="Accept friend request"
-                        title="Accept"
-                        onClick={() => {
-                          generalService.acceptFriendRequest(req.id);
-                          refreshSocialState();
-                        }}
-                        style={{
-                          background: '#22c55e',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 6,
-                          padding: '6px 8px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <Check size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Decline friend request"
-                        title="Decline"
-                        onClick={() => {
-                          generalService.declineFriendRequest(req.id);
-                          refreshSocialState();
-                        }}
-                        style={{
-                          background: '#ef4444',
-                          color: '#fff',
-                          border: 'none',
-                          borderRadius: 6,
-                          padding: '6px 8px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       {profileModal && (
         <ProfileModal
           mode={profileModal.mode}
@@ -974,9 +668,10 @@ export const GeneralSandbox: React.FC = () => {
             setProfile(updated);
             generalService.saveProfile(updated);
           }}
-          onMessagePeer={(peer) => {
+          onMessagePeer={async (peer) => {
             setProfileModal(null);
-            setActiveChat({ kind: 'dm', id: 'gen_conv_dm_01', title: peer.displayName });
+            try { const { conversation } = await chatApi.openDm(peer.generalId); setActiveChat({ kind: 'dm', id: conversation.id, title: peer.displayName }); }
+            catch (error) { setChatError(error instanceof Error ? error.message : 'Could not start chat.'); }
           }}
           onCallPeer={(peer) => {
             setProfileModal(null);

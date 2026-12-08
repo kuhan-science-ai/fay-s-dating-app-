@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AtSign, Check, Sparkles } from 'lucide-react';
-import { generalService } from '../sandboxes/general/storage';
 import type { GeneralUserProfile } from '../sandboxes/general/types';
+import { chatApi } from '../services/chatApi';
 
 interface UsernameSetupProps {
   profile: GeneralUserProfile;
@@ -13,19 +13,26 @@ export const usernameSetupKey = (userId: string) => `slixer_general_username_set
 export function UsernameSetup({ profile, onComplete }: UsernameSetupProps) {
   const [username, setUsername] = useState(profile.username.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24));
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     const normalized = username.trim().replace(/^@+/, '').toLowerCase();
     if (!/^[a-z0-9_]{3,24}$/.test(normalized)) {
       setError('Use 3–24 letters, numbers, or underscores.');
       return;
     }
-    if (!generalService.isUsernameAvailable(normalized, profile.generalId)) {
-      setError('That username is already taken. Try another one.');
-      return;
+    setSaving(true);
+    try {
+      const updated = { ...profile, username: normalized };
+      await chatApi.saveProfile({ username: normalized, displayName: updated.displayName, avatarUrl: updated.avatarUrl });
+      onComplete(updated);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not save your username.';
+      setError(/already in use/i.test(message) ? 'That username is already taken. Try another one.' : message);
+    } finally {
+      setSaving(false);
     }
-    onComplete({ ...profile, username: normalized });
   };
 
   return (
@@ -39,7 +46,7 @@ export function UsernameSetup({ profile, onComplete }: UsernameSetupProps) {
         </label>
         <p className="username-hint">3–24 characters: letters, numbers, and underscores.</p>
         {error && <div className="auth-error" role="alert">{error}</div>}
-        <button type="submit" className="auth-primary-btn"><Check size={16} /><span>Continue to General</span></button>
+        <button type="submit" className="auth-primary-btn" disabled={saving}><Check size={16} /><span>{saving ? 'Saving...' : 'Continue to General'}</span></button>
       </form>
     </div>
   );
