@@ -168,7 +168,8 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       await supabaseRequest(env, 'general_conversation_members', {
         method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ conversation_id: conversationId, profile_id: me.id }, { conversation_id: conversationId, profile_id: peer.id }]),
       });
-      await publish(env, [user.id, peer.auth_user_id], { event: 'conversation.created', conversationId });
+      await publish(env, [user.id], { event: 'conversation.created', conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
+      await publish(env, [peer.auth_user_id], { event: 'conversation.created', conversation: { id: conversationId, title: me.display_name, subtitle: `@${me.username}`, avatarUrl: me.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
     }
     return json({ conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
   }
@@ -183,17 +184,17 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       return json({ messages: rows.map(messageView) });
     }
     if (request.method === 'POST') {
-      const body = await request.json() as { content?: string };
+      const body = await request.json() as { content?: string; clientRequestId?: string };
       const content = (body.content || '').trim();
       if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
       const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
         'general_messages?select=id,conversation_id,sender_id,content,created_at,profile:general_profiles(username,display_name)', {
           method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ conversation_id: conversationId, sender_id: me.id, content }),
         });
-      const message = messageView({ ...row, profile: { username: me.username, display_name: me.display_name } });
+      const message = { ...messageView({ ...row, profile: { username: me.username, display_name: me.display_name } }), clientRequestId: body.clientRequestId };
       const members = await supabaseRequest<Array<{ profile_id: string; general_profiles: { auth_user_id: string } | null }>>(env,
         `general_conversation_members?conversation_id=eq.${conversationId}&select=profile_id,general_profiles(auth_user_id)`);
-      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message });
+      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message, clientRequestId: body.clientRequestId });
       return json({ message }, 201);
     }
   }
@@ -273,17 +274,17 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       return json({ messages: rows.map(messageView) });
     }
     if (request.method === 'POST') {
-      const body = await request.json() as { content?: string };
+      const body = await request.json() as { content?: string; clientRequestId?: string };
       const content = (body.content || '').trim();
       if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
       const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
         'general_server_messages?select=id,channel_id,sender_id,content,created_at', {
           method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ channel_id: channelId, sender_id: me.id, content }),
         });
-      const message = messageView({ ...row, profile: { username: me.username, display_name: me.display_name } });
+      const message = { ...messageView({ ...row, profile: { username: me.username, display_name: me.display_name } }), clientRequestId: body.clientRequestId };
       const members = await supabaseRequest<Array<{ general_profiles: { auth_user_id: string } | null }>>(env,
         `general_server_members?server_id=eq.${channel.server_id}&select=general_profiles(auth_user_id)`);
-      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message });
+      await publish(env, members.map((m) => m.general_profiles?.auth_user_id).filter(Boolean) as string[], { event: 'message.new', message, clientRequestId: body.clientRequestId });
       return json({ message }, 201);
     }
   }

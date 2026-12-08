@@ -35,6 +35,8 @@ export interface GeneralMessage {
   replyPreview?: string | null;
   reactions?: GeneralReaction[];
   isDeleted?: boolean;
+  clientRequestId?: string;
+  isPending?: boolean;
 }
 
 export interface GeneralConversation {

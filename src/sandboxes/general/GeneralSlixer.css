@@ -449,6 +449,9 @@
   gap: 10px;
   align-items: start;
 }
+.slixer-message.is-pending { opacity: .72; }
+.slixer-rail-btn.is-pending { opacity: .68; animation: pending-server-pulse 1.1s ease-in-out infinite alternate; }
+@keyframes pending-server-pulse { to { opacity: .4; } }
 
 .slixer-message-body { min-width: 0; }
 .slixer-message-heading {

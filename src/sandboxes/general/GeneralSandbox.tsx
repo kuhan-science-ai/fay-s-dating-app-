@@ -40,7 +40,12 @@ type ActiveChat =
   | { kind: 'global'; id: 'global'; title: 'Global Chat' }
   | { kind: 'channel'; id: string; title: string };
 
-type GeneralServer = { id: string; name: string; memberCount: number; channels: Array<{ id: string; name: string }> };
+type GeneralServer = { id: string; name: string; memberCount: number; channels: Array<{ id: string; name: string; isPending?: boolean }>; isPending?: boolean };
+
+const upsertMessage = (messages: GeneralMessage[], next: GeneralMessage) => [
+  ...messages.filter((message) => message.id !== next.id && (!next.clientRequestId || message.clientRequestId !== next.clientRequestId)),
+  { ...next, isPending: false },
+];
 
 export const GeneralSandbox: React.FC = () => {
   const [navMode, setNavMode] = useState<NavMode>('dms');
@@ -117,8 +122,15 @@ export const GeneralSandbox: React.FC = () => {
   }, [profileModal]);
 
   useEffect(() => {
-    chatApi.conversations().then(({ conversations: rows }) => setConversations(rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 })))).catch((error) => setChatError(error.message));
-    chatApi.servers().then(({ servers: rows }) => setServers(rows)).catch((error) => setChatError(error.message));
+    chatApi.conversations().then(({ conversations: rows }) => setConversations((old) => {
+      const next = rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 }));
+      const ids = new Set(next.map((item) => item.id));
+      return [...next, ...old.filter((item) => !ids.has(item.id))];
+    })).catch((error) => setChatError(error.message));
+    chatApi.servers().then(({ servers: rows }) => setServers((old) => {
+      const ids = new Set(rows.map((server) => server.id));
+      return [...rows, ...old.filter((server) => !ids.has(server.id))];
+    })).catch((error) => setChatError(error.message));
     let socket: WebSocket | null = null;
     let retryTimer: number | undefined;
     let disposed = false;
@@ -130,11 +142,17 @@ export const GeneralSandbox: React.FC = () => {
         socket.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
+            if (data.event === 'conversation.created' && data.conversation) {
+              const incoming = { ...data.conversation, type: 'dm' as const, unreadCount: 0 };
+              setConversations((old) => [incoming, ...old.filter((item) => item.id !== incoming.id)]);
+            }
             if (data.event === 'message.new' && data.message) {
-              const msg = data.message as GeneralMessage;
-              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => old.some((m) => m.id === msg.id) ? old : [...old, msg]);
-              if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...(old[activeChat.id] || []).filter((m) => m.id !== msg.id), msg] }));
-              chatApi.conversations().then(({ conversations: rows }) => setConversations(rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 })))).catch(() => {});
+              const msg = { ...data.message, clientRequestId: data.clientRequestId || data.message.clientRequestId } as GeneralMessage;
+              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => upsertMessage(old, msg));
+              if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: upsertMessage(old[activeChat.id] || [], msg) }));
+              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) {
+                setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: msg } : item));
+              }
             }
           } catch { /* ignore malformed events */ }
         };
@@ -147,9 +165,11 @@ export const GeneralSandbox: React.FC = () => {
 
   useEffect(() => {
     if (!activeChat) return;
-    if (activeChat.kind === 'dm') chatApi.messages(activeChat.id).then(({ messages }) => setDmMessages(messages)).catch((error) => setChatError(error.message));
-    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: messages }))).catch((error) => setChatError(error.message));
+    let current = true;
+    if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) chatApi.messages(activeChat.id).then(({ messages }) => { if (current) setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
+    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] }))).catch((error) => setChatError(error.message));
     if (activeChat.kind === 'global') setChatError('Global chat is temporarily unavailable while the authenticated chat service is enabled.');
+    return () => { current = false; };
   }, [activeChat?.id, activeChat?.kind]);
 
   useEffect(() => {
@@ -157,20 +177,20 @@ export const GeneralSandbox: React.FC = () => {
     const query = friendSearchQuery.trim();
     setFriendSearchResults([]);
     if (query.length < 2) { setSearchingPeople(false); return; }
-    const timer = window.setTimeout(() => {
-      setSearchingPeople(true);
-      chatApi.searchUsers(query)
-        .then(({ users }) => setFriendSearchResults(users.map((u) => ({ ...profile, ...u, status: 'offline' as const, privacy: profile.privacy }))))
-        .catch((error) => setChatError(error.message))
-        .finally(() => setSearchingPeople(false));
-    }, 250);
-    return () => window.clearTimeout(timer);
+    let current = true;
+    setSearchingPeople(true);
+    chatApi.searchUsers(query)
+      .then(({ users }) => { if (current) setFriendSearchResults(users.map((u) => ({ ...profile, ...u, status: 'offline' as const, privacy: profile.privacy }))); })
+      .catch((error) => { if (current) setChatError(error.message); })
+      .finally(() => { if (current) setSearchingPeople(false); });
+    return () => { current = false; };
   }, [friendSearchQuery, showAddFriendsModal]);
 
   useEffect(() => {
     if (!showServerDirectory) return;
-    const timer = window.setTimeout(() => chatApi.discoverServers(serverSearch.trim()).then(({ servers: rows }) => setDiscoveredServers(rows)).catch((error) => setChatError(error.message)), 200);
-    return () => window.clearTimeout(timer);
+    let current = true;
+    chatApi.discoverServers(serverSearch.trim()).then(({ servers: rows }) => { if (current) setDiscoveredServers(rows); }).catch((error) => { if (current) setChatError(error.message); });
+    return () => { current = false; };
   }, [serverSearch, showServerDirectory]);
 
   useEffect(() => {
@@ -186,25 +206,111 @@ export const GeneralSandbox: React.FC = () => {
       return tB.localeCompare(tA);
     });
 
+  const openDirectMessage = async (user: GeneralUserProfile) => {
+    const pendingId = `pending:${user.generalId}:${Date.now()}`;
+    const optimistic: GeneralConversation = { id: pendingId, type: 'dm', title: user.displayName, subtitle: `@${user.username}`, avatarUrl: user.avatarUrl, memberIds: [profile.generalId, user.generalId], unreadCount: 0, lastMessage: null };
+    setConversations((old) => [optimistic, ...old.filter((item) => !item.memberIds.includes(user.generalId))]);
+    setDmMessages([]);
+    setActiveChat({ kind: 'dm', id: pendingId, title: user.displayName });
+    setShowAddFriendsModal(false);
+    setChatError('');
+    try {
+      const { conversation } = await chatApi.openDm(user.generalId);
+      setConversations((old) => [{ ...conversation, type: 'dm', unreadCount: 0 }, ...old.filter((item) => item.id !== pendingId && item.id !== conversation.id)]);
+      setActiveChat((current) => current?.id === pendingId ? { kind: 'dm', id: conversation.id, title: conversation.title } : current);
+    } catch (error) {
+      setConversations((old) => old.filter((item) => item.id !== pendingId));
+      setActiveChat((current) => current?.id === pendingId ? null : current);
+      setChatError(error instanceof Error ? error.message : 'Could not start chat.');
+    }
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputText.trim();
     if (!trimmed || !activeChat) return;
 
-    setBusy(true); setChatError('');
+    if (activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')) return;
+    if (activeChat.kind === 'global') { setChatError('Global chat is temporarily unavailable.'); return; }
+    const clientRequestId = crypto.randomUUID();
+    const optimistic: GeneralMessage = {
+      id: `optimistic:${clientRequestId}`, clientRequestId, isPending: true,
+      conversationId: activeChat.id, senderId: profile.generalId,
+      senderName: profile.displayName, senderUsername: profile.username,
+      avatarUrl: profile.avatarUrl, content: trimmed, createdAt: new Date().toISOString(),
+      replyPreview: replyTo ? `${replyTo.sender}: ${replyTo.text}` : null,
+    };
+    if (activeChat.kind === 'dm') {
+      setDmMessages((old) => [...old, optimistic]);
+      setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: optimistic } : item));
+    } else {
+      setChannelMessages((old) => ({ ...old, [activeChat.id]: [...(old[activeChat.id] || []), optimistic] }));
+    }
+    setInputText(''); setReplyTo(null); setChatError('');
     try {
       if (activeChat.kind === 'dm') {
-        const { message } = await chatApi.sendMessage(activeChat.id, trimmed);
-        setDmMessages((prev) => [...prev.filter((m) => m.id !== message.id), message]);
+        const { message } = await chatApi.sendMessage(activeChat.id, trimmed, clientRequestId);
+        setDmMessages((prev) => upsertMessage(prev, { ...message, clientRequestId }));
+        setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: { ...message, clientRequestId } } : item));
       } else if (activeChat.kind === 'channel') {
-        const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed);
-        setChannelMessages((prev) => ({ ...prev, [activeChat.id]: [...(prev[activeChat.id] ?? []).filter((m) => m.id !== message.id), message] }));
-      } else {
-        throw new Error('Global chat is temporarily unavailable.');
+        const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed, clientRequestId);
+        setChannelMessages((prev) => ({ ...prev, [activeChat.id]: upsertMessage(prev[activeChat.id] ?? [], { ...message, clientRequestId }) }));
       }
-      setInputText(''); setReplyTo(null);
-    } catch (error) { setChatError(error instanceof Error ? error.message : 'Message could not be sent.'); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (activeChat.kind === 'dm') setDmMessages((old) => old.filter((message) => message.clientRequestId !== clientRequestId));
+      else if (activeChat.kind === 'channel') setChannelMessages((old) => ({ ...old, [activeChat.id]: (old[activeChat.id] || []).filter((message) => message.clientRequestId !== clientRequestId) }));
+      setInputText((current) => current || trimmed);
+      setChatError(error instanceof Error ? error.message : 'Message could not be sent.');
+    }
+  };
+
+  const joinServer = async (server: GeneralServer) => {
+    const pendingId = `pending:${server.id}`;
+    const optimistic = { ...server, id: pendingId, memberCount: server.memberCount + 1, isPending: true };
+    setServers((old) => [optimistic, ...old.filter((item) => item.id !== server.id)]);
+    setNavMode(pendingId); setActiveChat(null); setShowServerDirectory(false); setChatError('');
+    try {
+      const { server: joined } = await chatApi.joinServer(server.id);
+      setServers((old) => [joined, ...old.filter((item) => item.id !== pendingId && item.id !== joined.id)]);
+      setNavMode((mode) => mode === pendingId ? joined.id : mode);
+    } catch (error) {
+      setServers((old) => old.filter((item) => item.id !== pendingId));
+      setNavMode((mode) => mode === pendingId ? 'dms' : mode);
+      setChatError(error instanceof Error ? error.message : 'Could not join server.');
+    }
+  };
+
+  const createServer = async () => {
+    const name = serverName.trim();
+    if (name.length < 2) return;
+    const pendingId = `pending:${crypto.randomUUID()}`;
+    const optimistic: GeneralServer = { id: pendingId, name, memberCount: 1, channels: [{ id: `${pendingId}:general`, name: 'general', isPending: true }], isPending: true };
+    setServers((old) => [optimistic, ...old]); setNavMode(pendingId); setActiveChat(null); setShowCreateServer(false); setChatError('');
+    try {
+      const { server } = await chatApi.createServer(name);
+      setServers((old) => [server, ...old.filter((item) => item.id !== pendingId && item.id !== server.id)]);
+      setNavMode((mode) => mode === pendingId ? server.id : mode);
+    } catch (error) {
+      setServers((old) => old.filter((item) => item.id !== pendingId));
+      setNavMode((mode) => mode === pendingId ? 'dms' : mode);
+      setChatError(error instanceof Error ? error.message : 'Could not create server.');
+    }
+  };
+
+  const createChannel = async () => {
+    if (!currentServer || !channelName.trim()) return;
+    const serverId = currentServer.id;
+    const pendingId = `pending:${crypto.randomUUID()}`;
+    const optimisticChannel = { id: pendingId, name: channelName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-'), isPending: true };
+    setServers((old) => old.map((server) => server.id === serverId ? { ...server, channels: [...server.channels, optimisticChannel] } : server));
+    setShowCreateChannel(false); setChatError('');
+    try {
+      const { channel } = await chatApi.createChannel(serverId, channelName);
+      setServers((old) => old.map((server) => server.id === serverId ? { ...server, channels: [...server.channels.filter((item) => item.id !== pendingId), channel] } : server));
+    } catch (error) {
+      setServers((old) => old.map((server) => server.id === serverId ? { ...server, channels: server.channels.filter((item) => item.id !== pendingId) } : server));
+      setChatError(error instanceof Error ? error.message : 'Could not create channel.');
+    }
   };
 
   const startCall = (title: string, mode: GeneralCallSession['mode']) => {
@@ -276,6 +382,7 @@ export const GeneralSandbox: React.FC = () => {
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
             reply: m.replyPreview,
+            pending: m.isPending,
           }))
         : activeChat.kind === 'global'
         ? globalMessages.map((gm) => ({
@@ -284,6 +391,7 @@ export const GeneralSandbox: React.FC = () => {
             time: new Date(gm.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: gm.content,
             reply: null,
+            pending: false,
           }))
         : (channelMessages[activeChat.id] ?? []).map((m) => ({
             id: m.id,
@@ -291,6 +399,7 @@ export const GeneralSandbox: React.FC = () => {
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
             reply: m.replyPreview,
+            pending: m.isPending,
           }));
 
     return (
@@ -336,7 +445,7 @@ export const GeneralSandbox: React.FC = () => {
             {renderedMessages.map((m) => (
               <article
                 key={m.id}
-                className="slixer-message"
+                className={`slixer-message ${m.pending ? 'is-pending' : ''}`}
                 onDoubleClick={() => setReplyTo({ sender: m.sender, text: m.text })}
               >
                 <ProfileAvatar name={m.sender} size={42} />
@@ -348,7 +457,7 @@ export const GeneralSandbox: React.FC = () => {
                   )}
                   <div className="slixer-message-heading">
                     <strong>{m.sender}</strong>
-                    <time>{m.time}</time>
+                    <time>{m.pending ? 'Sending…' : m.time}</time>
                   </div>
                   <div className="slixer-message-text">{m.text}</div>
                 </div>
@@ -372,12 +481,13 @@ export const GeneralSandbox: React.FC = () => {
               <input
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder={`Message ${activeChat.title}`}
+                disabled={activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')}
+                placeholder={activeChat.kind === 'dm' && activeChat.id.startsWith('pending:') ? 'Opening chat…' : `Message ${activeChat.title}`}
                 autoComplete="off"
               />
               <button type="button" aria-label="Gift"><Gift size={20} /></button>
               <button type="button" aria-label="Emoji"><Smile size={20} /></button>
-              <button type="submit" aria-label="Send" disabled={busy}><Send size={20} /></button>
+              <button type="submit" aria-label="Send" disabled={busy || (activeChat.kind === 'dm' && activeChat.id.startsWith('pending:'))}><Send size={20} /></button>
             </form>
           </div>
         </section>
@@ -392,6 +502,7 @@ export const GeneralSandbox: React.FC = () => {
             onSaveSelf={(updated) => {
               setProfile(updated);
               generalService.saveProfile(updated);
+              void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl }).catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
             }}
           onMessagePeer={async (peer) => {
               setProfileModal(null);
@@ -422,7 +533,7 @@ export const GeneralSandbox: React.FC = () => {
         >
           ●
         </button>
-        {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
+        {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''} ${server.isPending ? 'is-pending' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
         <button type="button" className="slixer-rail-btn add-srv" aria-label="Create or join a server" title="Create or join a server" onClick={() => setShowServerActions(true)}><Plus size={23} /></button>
         <div className="slixer-rail-divider" />
         <div className="slixer-rail-spacer" />
@@ -463,7 +574,7 @@ export const GeneralSandbox: React.FC = () => {
                     <Search size={16} />
                     <span>Search</span>
                   </button>
-                  <button type="button" className="invite" aria-label="Add channel" onClick={() => { setChannelName(''); setShowCreateChannel(true); }}>
+                  <button type="button" className="invite" aria-label="Add channel" disabled={currentServer.isPending} onClick={() => { setChannelName(''); setShowCreateChannel(true); }}>
                     <Plus size={18} />
                   </button>
                 </div>
@@ -483,7 +594,7 @@ export const GeneralSandbox: React.FC = () => {
                     <button
                       type="button"
                       style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
-                      onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}
+                      onClick={() => { setDmMessages([]); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
                     >
                       <ProfileAvatar name={conv.title} size={42} />
                       <div className="slixer-row-copy">
@@ -509,6 +620,7 @@ export const GeneralSandbox: React.FC = () => {
                   <button
                     type="button"
                     className="slixer-nav-row"
+                    disabled={channel.isPending}
                     onClick={() => setActiveChat({ kind: 'channel', id: channel.id, title: channel.name })}
                   >
                     <Hash size={20} />
@@ -567,7 +679,7 @@ export const GeneralSandbox: React.FC = () => {
             <label className="chat-search-field"><Search size={17} /><input autoFocus value={serverSearch} onChange={(e) => setServerSearch(e.target.value)} placeholder="Search servers" /></label>
             <div className="directory-results">
               {discoveredServers.filter((server) => !servers.some((mine) => mine.id === server.id)).map((server) => (
-                <article className="directory-result" key={server.id}><ProfileAvatar name={server.name} size={44} /><div className="directory-result-copy"><strong>{server.name}</strong><span>{server.memberCount} members · {server.channels.length} channels</span></div><button type="button" className="chat-secondary-btn" disabled={busy} onClick={async () => { setBusy(true); setChatError(''); try { const { server: joined } = await chatApi.joinServer(server.id); setServers((old) => [...old, joined]); setNavMode(joined.id); setActiveChat(null); setShowServerDirectory(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not join server.'); } finally { setBusy(false); } }}>Join</button></article>
+                <article className="directory-result" key={server.id}><ProfileAvatar name={server.name} size={44} /><div className="directory-result-copy"><strong>{server.name}</strong><span>{server.memberCount} members · {server.channels.length} channels</span></div><button type="button" className="chat-secondary-btn" onClick={() => void joinServer(server)}>Join</button></article>
               ))}
               {discoveredServers.filter((server) => !servers.some((mine) => mine.id === server.id)).length === 0 && <div className="directory-empty"><span className="server-action-icon"><Search size={20} /></span><strong>No servers found</strong><p>Try another search, or create a server and invite people to join.</p></div>}
             </div>
@@ -576,20 +688,20 @@ export const GeneralSandbox: React.FC = () => {
       )}
       {showCreateServer && (
         <div className="slixer-modal-backdrop" onClick={() => setShowCreateServer(false)}>
-          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setChatError(''); try { const { server } = await chatApi.createServer(serverName.trim()); setServers((old) => [...old, server]); setNavMode(server.id); setActiveChat(null); setShowCreateServer(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not create server.'); } finally { setBusy(false); } }} onClick={(e) => e.stopPropagation()}>
+          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); await createServer(); }} onClick={(e) => e.stopPropagation()}>
             <div className="slixer-modal-header"><div><h3>Create your server</h3><p>Your group gets a home of its own.</p></div><button type="button" onClick={() => setShowCreateServer(false)} aria-label="Close"><X size={18} /></button></div>
             <div className="server-create-preview"><span className="server-action-icon"><Hash size={21} /></span><div><strong>A place for your group</strong><span>We’ll add a #general channel so you can start chatting right away.</span></div></div>
             <label className="server-form-label" htmlFor="server-name">Server name</label><input id="server-name" className="chat-form-input" autoFocus value={serverName} onChange={(e) => setServerName(e.target.value)} minLength={2} maxLength={64} placeholder="e.g. Friday Game Night" />
-            <div className="server-form-footer"><span>{serverName.trim().length}/64</span><button type="submit" className="chat-primary-btn" disabled={busy || serverName.trim().length < 2}>{busy ? 'Creating…' : <><Plus size={17} /> Create server</>}</button></div>
+            <div className="server-form-footer"><span>{serverName.trim().length}/64</span><button type="submit" className="chat-primary-btn" disabled={serverName.trim().length < 2}><Plus size={17} /> Create server</button></div>
           </form>
         </div>
       )}
       {showCreateChannel && currentServer && (
         <div className="slixer-modal-backdrop" onClick={() => setShowCreateChannel(false)}>
-          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); setBusy(true); try { const { channel } = await chatApi.createChannel(currentServer.id, channelName); setServers((old) => old.map((server) => server.id === currentServer.id ? { ...server, channels: [...server.channels, channel] } : server)); setShowCreateChannel(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not create channel.'); } finally { setBusy(false); } }} onClick={(e) => e.stopPropagation()}>
+          <form className="slixer-modal create-server-modal" onSubmit={async (e) => { e.preventDefault(); await createChannel(); }} onClick={(e) => e.stopPropagation()}>
             <div className="slixer-modal-header"><div><h3>Add a channel</h3><p>Create a new room in {currentServer.name}.</p></div><button type="button" onClick={() => setShowCreateChannel(false)} aria-label="Close"><X size={18} /></button></div>
             <label className="server-form-label" htmlFor="channel-name">Channel name</label><input id="channel-name" className="chat-form-input" autoFocus value={channelName} onChange={(e) => setChannelName(e.target.value)} maxLength={64} placeholder="project-chat" />
-            <div className="server-form-footer"><span>Letters, numbers, and hyphens</span><button type="submit" className="chat-primary-btn" disabled={busy || !channelName.trim()}>{busy ? 'Adding…' : 'Add channel'}</button></div>
+            <div className="server-form-footer"><span>Letters, numbers, and hyphens</span><button type="submit" className="chat-primary-btn" disabled={!channelName.trim()}>Add channel</button></div>
           </form>
         </div>
       )}
@@ -606,7 +718,7 @@ export const GeneralSandbox: React.FC = () => {
                 <article className="directory-result" key={user.generalId}>
                   <ProfileAvatar name={user.displayName} user={{ avatar_url: user.avatarUrl }} size={44} />
                   <div className="directory-result-copy"><strong>{user.displayName}</strong><span>@{user.username}</span></div>
-                  <button type="button" className="chat-secondary-btn" disabled={busy} onClick={async () => { setBusy(true); setChatError(''); try { const { conversation } = await chatApi.openDm(user.generalId); setConversations((old) => [{ ...conversation, type: 'dm', unreadCount: 0 }, ...old.filter((item) => item.id !== conversation.id)]); setActiveChat({ kind: 'dm', id: conversation.id, title: conversation.title }); setShowAddFriendsModal(false); } catch (error) { setChatError(error instanceof Error ? error.message : 'Could not start chat.'); } finally { setBusy(false); } }}><MessageCircle size={16} /><span>Message</span></button>
+                  <button type="button" className="chat-secondary-btn" onClick={() => void openDirectMessage(user)}><MessageCircle size={16} /><span>Message</span></button>
                 </article>
               ))}
             </div>
@@ -667,11 +779,11 @@ export const GeneralSandbox: React.FC = () => {
           onSaveSelf={(updated) => {
             setProfile(updated);
             generalService.saveProfile(updated);
+            void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, avatarUrl: updated.avatarUrl }).catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
           }}
-          onMessagePeer={async (peer) => {
+          onMessagePeer={(peer) => {
             setProfileModal(null);
-            try { const { conversation } = await chatApi.openDm(peer.generalId); setActiveChat({ kind: 'dm', id: conversation.id, title: peer.displayName }); }
-            catch (error) { setChatError(error instanceof Error ? error.message : 'Could not start chat.'); }
+            void openDirectMessage(peer);
           }}
           onCallPeer={(peer) => {
             setProfileModal(null);
