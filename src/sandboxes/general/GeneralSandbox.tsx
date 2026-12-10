@@ -606,7 +606,9 @@ export const GeneralSandbox: React.FC = () => {
           </header>
 
           <div className="slixer-message-list">
-            {renderedMessages.map((m) => {
+            {renderedMessages.map((m, index) => {
+              const previousMessage = renderedMessages[index - 1];
+              const isGrouped = Boolean(previousMessage && previousMessage.sender === m.sender && !m.replyToId && !m.reply && !m.pending);
               const swipeOffset = swipeState?.id === m.id ? swipeState.offset : 0;
               const replyObj = m.reply && typeof m.reply === 'object' ? m.reply : null;
               const originalMessage = m.replyToId ? renderedMessages.find((message) => message.id === m.replyToId) : undefined;
@@ -618,7 +620,7 @@ export const GeneralSandbox: React.FC = () => {
                 <article
                   key={m.id}
                   data-msg-id={m.id}
-                  className={`slixer-message ${m.pending ? 'is-pending' : ''} ${m.replyToId || m.reply ? 'has-reply-preview' : ''} ${highlightedMsgId === m.id ? 'is-highlighted' : ''} ${replyTo?.id === m.id ? 'is-reply-target' : ''}`}
+                  className={`slixer-message ${isGrouped ? 'is-grouped' : ''} ${m.pending ? 'is-pending' : ''} ${m.replyToId || m.reply ? 'has-reply-preview' : ''} ${highlightedMsgId === m.id ? 'is-highlighted' : ''} ${replyTo?.id === m.id ? 'is-reply-target' : ''}`}
                   style={{
                     transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined,
                     transition: swipeOffset ? 'none' : 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
@@ -651,7 +653,9 @@ export const GeneralSandbox: React.FC = () => {
                     setSwipeState(null);
                   }}
                 >
-                  <ProfileAvatar name={m.sender} user={{ display_name: m.sender, avatar_url: m.avatarUrl }} size={42} />
+                  <div className="slixer-message-avatar-slot">
+                    <ProfileAvatar className="slixer-message-avatar" name={m.sender} user={{ display_name: m.sender, avatar_url: m.avatarUrl }} size={40} />
+                  </div>
                   <div className="slixer-message-body">
                     {(m.replyToId || m.reply) && (
                       <MessageReplyPreview
@@ -669,7 +673,7 @@ export const GeneralSandbox: React.FC = () => {
                         }}
                       />
                     )}
-                    <div className="slixer-message-heading">
+                    {!isGrouped && <div className="slixer-message-heading">
                       <strong>{m.sender}</strong>
                       <time>{m.pending ? 'Sending…' : m.time}</time>
                       <button
@@ -682,7 +686,7 @@ export const GeneralSandbox: React.FC = () => {
                       >
                         <CornerUpLeft size={15} />
                       </button>
-                    </div>
+                    </div>}
                     <div className="slixer-message-text">{m.text}</div>
                   </div>
                 </article>
@@ -826,7 +830,7 @@ export const GeneralSandbox: React.FC = () => {
                       style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
                       onClick={() => { setDmMessages([]); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
                     >
-                      <ProfileAvatar name={conv.title} size={42} />
+                      <ProfileAvatar name={conv.title} size={28} />
                       <div className="slixer-row-copy">
                         <strong>{conv.title}</strong>
                         <span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span>

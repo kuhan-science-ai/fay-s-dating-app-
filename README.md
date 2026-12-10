@@ -16,6 +16,12 @@ An Android mobile application built with **React + TypeScript + Vite + Capacitor
    - Displays only the user's `splHandle` and optional `IISER Verified` tag.
    - 18+ adult verification gate for anonymous interest-based discovery, mutual-interest matching, and block/report controls.
 
+## Messenger UI
+
+The General messenger uses a shared Discord-inspired mobile theme for direct messages, group conversations, global chat, and server channels. Its design tokens are centralized in `src/styles/themes.css`; the mobile server rail is 72px wide, server icons are 48px, the navigation panel is capped at 240px, and the message composer respects device safe areas. Messages use 40px circular avatars, Inter typography, author grouping, and the shared reply preview/composer bar. Reply sending and synchronization remain backed by the existing Supabase Worker integration.
+
+The SPL sandbox remains a separate experience with its own theme and anonymous identity model.
+
 ## Authentication & Mock Data
 
 Sign-in and registration are intentionally deferred. Mock data is used for both sandboxes, with clean integration points in `src/services/authBridge.ts` (`AuthIntegrationBridge`).

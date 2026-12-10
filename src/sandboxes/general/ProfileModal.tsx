@@ -172,7 +172,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   hidden
                   onChange={(e) => handleImagePick(e, 'pfp')}
                 />
-                <ProfileAvatar name={displayName} user={{ avatar_url: avatarUrl }} size={72} />
+                <ProfileAvatar name={displayName} user={{ avatar_url: avatarUrl }} size={64} />
               </label>
               <span className="profile-status-pill">
                 <Plus size={14} /> Add Status
@@ -263,7 +263,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
           <div className="profile-avatar-row">
             <div className="profile-avatar-ring">
-              <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={74} />
+              <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={64} />
               <span className={`profile-status-dot ${profile.status}`} />
             </div>
             {mode === 'self' && (

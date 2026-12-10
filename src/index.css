@@ -1,10 +1,10 @@
 :root {
-  --bg-canvas: #36393f;
-  --bg-navigation: #2f3136;
-  --bg-surface: #2f3136;
-  --bg-raised: #393c43;
-  --bg-elevated: #40444b;
-  --border: #202225;
+  --bg-canvas: #313338;
+  --bg-navigation: #1e1f22;
+  --bg-surface: #383a40;
+  --bg-raised: #383a40;
+  --bg-elevated: #404249;
+  --border: #3f4147;
   --primary: #5865f2;
   --primary-hover: #4752c4;
   --secondary: #3ba55c;
@@ -12,9 +12,11 @@
   --spl-accent: #e11d48;
   --spl-bg: #16131a;
   --spl-surface: #1f1b24;
-  --text-primary: #f2f3f5;
-  --text-muted: #b9bbbe;
-  --text-subtle: #8e9297;
+  --text-primary: #ffffff;
+  --text-secondary: #dbdee1;
+  --text-muted: #b5bac1;
+  --text-subtle: #80848e;
+  --text-dim: #80848e;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
@@ -387,9 +389,10 @@ html, body, #root {
   flex: 0 0 auto;
   display: flex;
   justify-content: space-around;
-  padding: 6px 0;
-  background: #202225;
-  border-top: 1px solid #18191c;
+  min-height: 83px;
+  padding: 6px 0 calc(6px + env(safe-area-inset-bottom, 0px));
+  background: #1e1f22;
+  border-top: 1px solid #3f4147;
 }
 
 .bottom-nav button {
