@@ -152,15 +152,14 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       ? body.replyHighlight.toLowerCase()
       : current.replyHighlight;
     const settings: AccountSettings = { theme, replyHighlight };
-    const accessToken = request.headers.get('Authorization');
-    const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-      method: 'PATCH',
+    const response = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
+      method: 'PUT',
       headers: {
         apikey: env.SUPABASE_SERVICE_ROLE_KEY!,
-        Authorization: accessToken || '',
+        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY!}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ data: { slixer_settings: settings } }),
+      body: JSON.stringify({ user_metadata: { ...(user.user_metadata || {}), slixer_settings: settings } }),
     });
     if (!response.ok) throw new ChatError(502, 'Account settings could not be saved. Please try again.');
     await publish(env, [user.id], { event: 'account.settings.updated', settings });
