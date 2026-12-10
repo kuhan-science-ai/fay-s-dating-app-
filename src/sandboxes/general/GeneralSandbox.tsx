@@ -81,6 +81,7 @@ export const GeneralSandbox: React.FC = () => {
   const [incomingCall, setIncomingCall] = useState<CallInvite | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<CallInvite | null>(null);
   const [callError, setCallError] = useState('');
+  const earlyActiveCalls = useRef(new Map<string, CallInvite>());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme(initialUserId));
   const [replyHighlight, setReplyHighlight] = useState<string>(() => readUserPreference('slixer_reply_highlight', initialUserId, '#5865f2'));
@@ -280,6 +281,7 @@ export const GeneralSandbox: React.FC = () => {
             if (data.event === 'call.invitation' && data.call && data.call.callerId !== initialUserId) setIncomingCall(data.call as CallInvite);
             if (data.event === 'call.updated' && data.call) {
               const updated = data.call as CallInvite;
+              if (updated.status === 'active') earlyActiveCalls.current.set(updated.id, updated);
               if (updated.status === 'active' && (outgoingCall?.id === updated.id || incomingCall?.id === updated.id)) {
                 const callerLabel = updated.callerName || outgoingCall?.callerName || incomingCall?.callerName || 'Caller';
                 setActiveCall({ id: updated.id, conversationId: updated.conversationId, title: callerLabel, mode: updated.mode, participants: [callerLabel], startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), isMuted: false, isCameraOn: updated.mode === 'video' });
@@ -471,8 +473,21 @@ export const GeneralSandbox: React.FC = () => {
   };
 
   const startCall = (title: string, mode: GeneralCallSession['mode']) => {
-    if (!activeChat || activeChat.kind !== 'dm') { setCallError('Calls are available from a direct message.'); return; }
-    void chatApi.startCall(activeChat.id, mode.includes('video') ? 'video' : 'voice').then(({ call }) => setOutgoingCall({ ...call, callerName: title, status: 'ringing', mode: call.mode })).catch((error) => setCallError(error instanceof Error ? error.message : 'Could not start call.'));
+    if (!activeChat || activeChat.kind !== 'dm' || activeChat.id.startsWith('pending:')) {
+      setCallError('Calls are available from a saved direct message.');
+      return;
+    }
+    setCallError('');
+    void chatApi.startCall(activeChat.id, mode.includes('video') ? 'video' : 'voice').then(({ call }) => {
+      const accepted = earlyActiveCalls.current.get(call.id);
+      earlyActiveCalls.current.delete(call.id);
+      if (accepted?.status === 'active') {
+        setActiveCall({ id: call.id, conversationId: call.conversationId, title, mode: call.mode, participants: [title], startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), isMuted: false, isCameraOn: call.mode === 'video' });
+        setOutgoingCall(null);
+      } else {
+        setOutgoingCall({ ...call, callerName: title, status: 'ringing', mode: call.mode });
+      }
+    }).catch((error) => setCallError(error instanceof Error ? error.message : 'Could not start call.'));
   };
 
   if (activeCall) {
@@ -589,10 +604,10 @@ export const GeneralSandbox: React.FC = () => {
               <h2>{activeChat.kind === 'channel' ? `# ${activeChat.title}` : activeChat.title}</h2>
             </div>
             <div className="slixer-chat-tools">
-              <button type="button" onClick={() => startCall(activeChat.title, 'voice')} aria-label="Voice call">
+              <button type="button" onClick={() => startCall(activeChat.title, 'voice')} aria-label="Voice call" title={activeChat.kind === 'dm' ? 'Voice call' : 'Calls are only available in direct messages'} disabled={activeChat.kind !== 'dm' || activeChat.id.startsWith('pending:')}>
                 <Phone size={20} />
               </button>
-              <button type="button" onClick={() => startCall(activeChat.title, 'video')} aria-label="Video call">
+              <button type="button" onClick={() => startCall(activeChat.title, 'video')} aria-label="Video call" title={activeChat.kind === 'dm' ? 'Video call' : 'Calls are only available in direct messages'} disabled={activeChat.kind !== 'dm' || activeChat.id.startsWith('pending:')}>
                 <Video size={20} />
               </button>
               <button type="button" aria-label="Search">
@@ -600,6 +615,8 @@ export const GeneralSandbox: React.FC = () => {
               </button>
             </div>
           </header>
+
+          {callError && <div className="chat-inline-error" role="alert">{callError}<button type="button" aria-label="Dismiss call error" onClick={() => setCallError('')}><X size={14} /></button></div>}
 
           <div className="slixer-message-list">
             {renderedMessages.map((m, index) => {
