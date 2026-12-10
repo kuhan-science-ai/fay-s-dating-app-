@@ -18,14 +18,17 @@
 }
 
 .nexus-reply-connector {
+  --reply-avatar-size: 44px;
+  --reply-avatar-gap: 16px;
+  --reply-connector-gap: 4px;
   position: absolute;
   z-index: 4;
   top: 10px;
-  left: -34px;
-  width: 28px;
-  height: 12px;
-  border-top: 2px solid #80848e;
-  border-left: 2px solid #80848e;
+  left: calc(-1 * (var(--reply-avatar-gap) + var(--reply-avatar-size) / 2) - 1px);
+  width: calc(var(--reply-avatar-gap) + var(--reply-avatar-size) / 2 - 4px);
+  height: calc(100% - 10px - var(--reply-connector-gap) + 2px);
+  border-top: 2px solid #A9A9AD;
+  border-left: 2px solid #A9A9AD;
   border-top-left-radius: 7px;
   pointer-events: none;
 }
