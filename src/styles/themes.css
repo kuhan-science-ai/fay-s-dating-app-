@@ -2,26 +2,39 @@
 
 :root,
 :root[data-theme='discord-grey'] {
-  --background-primary: #36393f;
-  --background-secondary: #2f3136;
-  --background-tertiary: #202225;
-  --surface-primary: #393c43;
-  --surface-secondary: #40444b;
-  --surface-hover: rgba(255, 255, 255, 0.08);
+  --background-primary: #313338;
+  --background-secondary: #2B2D31;
+  --background-tertiary: #1E1F22;
+  --surface-primary: #383A40;
+  --surface-secondary: #383A40;
+  --surface-hover: #404249;
   --surface-active: rgba(255, 255, 255, 0.14);
-  --composer-bg: #40444b;
-  --user-bar-bg: #292b2f;
-  --chat-header-bg: #2f3136;
-  --modal-bg: #2f3136;
-  --text-primary: #f2f3f5;
-  --text-secondary: #b9bbbe;
-  --text-muted: #8e9297;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --accent-primary: #5865f2;
-  --accent-text: #ffffff;
-  --rail-bg: #202225;
-  --nav-bg: #2f3136;
-  --chat-bg: #36393f;
+  --composer-bg: #383A40;
+  --user-bar-bg: #2B2D31;
+  --chat-header-bg: #2B2D31;
+  --modal-bg: #2B2D31;
+  --text-primary: #FFFFFF;
+  --text-secondary: #DBDEE1;
+  --text-muted: #B5BAC1;
+  --text-dim: #80848E;
+  --border-subtle: #3F4147;
+  --accent-primary: #5865F2;
+  --accent-text: #FFFFFF;
+  --rail-bg: #1E1F22;
+  --nav-bg: #2B2D31;
+  --chat-bg: #313338;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Corner Radii */
+  --radius-channel: 4px;
+  --radius-button: 8px;
+  --radius-server-active: 10px;
+  --radius-card: 12px;
+  --radius-modal: 16px;
+  --radius-pill: 9999px;
+  --radius-avatar: 50%;
 }
 
 :root[data-theme='amoled-black'] {

@@ -77,10 +77,21 @@ export const THEMES: ThemeDefinition[] = [
 ];
 
 const THEME_STORAGE_KEY = 'slixer_theme_v1';
+const accountThemeKey = (userId: string) => `${THEME_STORAGE_KEY}:user:${encodeURIComponent(userId)}`;
 
-export function getSavedTheme(): ThemeId {
+export function getSavedTheme(userId?: string): ThemeId {
   try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY) as ThemeId | null;
+    if (!userId) return 'discord-grey';
+    const key = accountThemeKey(userId);
+    let stored = localStorage.getItem(key);
+    // Migrate the old device-wide theme to the first account that uses it.
+    const legacy = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === null && legacy !== null) {
+      stored = legacy;
+      localStorage.setItem(key, legacy);
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    }
+    const saved = stored as ThemeId | null;
     if (saved && THEMES.some((t) => t.id === saved)) {
       return saved;
     }
@@ -90,10 +101,10 @@ export function getSavedTheme(): ThemeId {
   return 'discord-grey';
 }
 
-export function applyTheme(themeId: ThemeId): void {
+export function applyTheme(themeId: ThemeId, userId?: string): void {
   document.documentElement.setAttribute('data-theme', themeId);
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, themeId);
+    if (userId) localStorage.setItem(accountThemeKey(userId), themeId);
   } catch {
     // Ignore storage errors
   }

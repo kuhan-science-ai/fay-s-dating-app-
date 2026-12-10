@@ -38,3 +38,6 @@ worker/.wrangler/
 *.sw?
 .DS_Store
 Thumbs.db
+
+# Downloadable Android builds
+release/

@@ -22,6 +22,9 @@ export function App() {
   const [authenticated, setAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [usernameSetupComplete, setUsernameSetupComplete] = useState(false);
+  const [profileCheckComplete, setProfileCheckComplete] = useState(false);
+  const [profileRestoreError, setProfileRestoreError] = useState('');
+  const [profileRestoreAttempt, setProfileRestoreAttempt] = useState(0);
 
   useEffect(() => {
     if (!supabase) {
@@ -33,12 +36,20 @@ export function App() {
     const syncSession = (userId?: string) => {
       if (!userId) {
         localStorage.removeItem('slixer_auth_active');
+        localStorage.removeItem('slixer_theme_v1');
+        applyTheme('discord-grey');
         setAuthenticated(false);
         setUsernameSetupComplete(false);
+        setProfileCheckComplete(true);
+        setProfileRestoreError('');
         return;
       }
       localStorage.setItem('slixer_auth_active', userId);
-      setUsernameSetupComplete(Boolean(localStorage.getItem(usernameSetupKey(userId))));
+      applyTheme(getSavedTheme(userId), userId);
+      const setupComplete = Boolean(localStorage.getItem(usernameSetupKey(userId)));
+      setUsernameSetupComplete(setupComplete);
+      setProfileCheckComplete(setupComplete);
+      setProfileRestoreError('');
       setAuthenticated(true);
     };
     let alive = true;
@@ -55,6 +66,8 @@ export function App() {
     if (!authReady || !authenticated) return;
     const userId = localStorage.getItem('slixer_auth_active');
     if (!userId) return;
+    const locallyComplete = Boolean(localStorage.getItem(usernameSetupKey(userId)));
+    if (!locallyComplete) setProfileCheckComplete(false);
     chatApi.profile().then(({ profile }) => {
       if (profile.auth_user_id !== userId) return;
       localStorage.setItem(usernameSetupKey(userId), 'true');
@@ -75,17 +88,29 @@ export function App() {
         status: (['online', 'idle', 'dnd', 'offline'].includes(profile.status || '') ? profile.status : 'offline') as typeof current.status,
       };
       generalService.saveProfile(restored);
+      setProfileRestoreError('');
+      setProfileCheckComplete(true);
     }).catch((error: unknown) => {
       if (error instanceof Error && /choose and save your username/i.test(error.message)) {
-        localStorage.removeItem(usernameSetupKey(userId));
-        setUsernameSetupComplete(false);
+        const setupKey = usernameSetupKey(userId);
+        const setupWasCompleted = Boolean(localStorage.getItem(setupKey));
+        if (!setupWasCompleted) {
+          localStorage.removeItem(setupKey);
+          setUsernameSetupComplete(false);
+        }
+        setProfileRestoreError('');
+        setProfileCheckComplete(true);
+      } else {
+        setProfileRestoreError(error instanceof Error ? error.message : 'Could not load your saved profile.');
+        setProfileCheckComplete(true);
       }
     });
-  }, [authReady, authenticated]);
+  }, [authReady, authenticated, profileRestoreAttempt]);
 
   useEffect(() => {
     // Restore persisted theme & configure native Android splash screen
-    applyTheme(getSavedTheme());
+    const activeUserId = localStorage.getItem('slixer_auth_active') || undefined;
+    applyTheme(getSavedTheme(activeUserId), activeUserId);
     SplashScreen.hide().catch(() => {});
 
     const backListener = CapApp.addListener('backButton', ({ canGoBack }) => {
@@ -108,6 +133,21 @@ export function App() {
 
   if (!authReady) {
     return <div className="auth-screen"><p className="auth-subtitle">Restoring your session…</p></div>;
+  }
+
+  if (authenticated && !profileCheckComplete) {
+    return <div className="auth-screen"><p className="auth-subtitle">Loading your saved profile…</p></div>;
+  }
+
+  if (authenticated && profileRestoreError) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <p className="auth-error" role="alert">{profileRestoreError}</p>
+          <button type="button" className="auth-primary-btn" onClick={() => { setProfileRestoreError(''); setProfileCheckComplete(false); setProfileRestoreAttempt((attempt) => attempt + 1); }}>Try again</button>
+        </div>
+      </div>
+    );
   }
 
   if (!authenticated) {

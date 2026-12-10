@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import {
   Bell,
   ChevronLeft,
+  CornerUpLeft,
   Gift,
   Hash,
   Mail,
@@ -21,16 +23,19 @@ import {
   X,
 } from 'lucide-react';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
+import { MessageReplyPreview } from '../../components/MessageReplyPreview';
 import { ProfileModal } from './ProfileModal';
 import { generalService } from './storage';
 import { chatApi } from '../../services/chatApi';
 import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
+import { readUserPreference, writeUserPreference } from '../../services/userPreferences';
 import { pushBackHandler } from '../../services/backHandler';
 import type {
   GeneralCallSession,
   GeneralConversation,
   GeneralMessage,
   GeneralUserProfile,
+  ReplyPreviewData,
 } from './types';
 import './GeneralSlixer.css';
 
@@ -47,19 +52,33 @@ const upsertMessage = (messages: GeneralMessage[], next: GeneralMessage) => [
   { ...next, isPending: false },
 ];
 
+const REPLY_HIGHLIGHT_OPTIONS = [
+  { id: 'blue', label: 'Discord Blue', color: '#5865f2' },
+  { id: 'purple', label: 'Violet', color: '#a855f7' },
+  { id: 'rose', label: 'Rose', color: '#f43f5e' },
+  { id: 'emerald', label: 'Emerald', color: '#10b981' },
+  { id: 'amber', label: 'Amber', color: '#f59e0b' },
+  { id: 'cyan', label: 'Cyan', color: '#06b6d4' },
+];
+
 export const GeneralSandbox: React.FC = () => {
+  const initialUserId = localStorage.getItem('slixer_auth_active') || '';
   const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
   const [conversations, setConversations] = useState<GeneralConversation[]>([]);
   const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
   const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
-  const [globalMessages] = useState<GeneralMessage[]>([]);
+  const [globalMessages, setGlobalMessages] = useState<GeneralMessage[]>([]);
   const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>({});
   const [inputText, setInputText] = useState('');
-  const [replyTo, setReplyTo] = useState<{ sender: string; text: string } | null>(null);
+  const [replyTo, setReplyTo] = useState<ReplyPreviewData | null>(null);
+  const [swipeState, setSwipeState] = useState<{ id: string; offset: number } | null>(null);
+  const swipeOriginRef = useRef<{ id: string; x: number; y: number; triggered: boolean } | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<GeneralCallSession | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme());
+  const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme(initialUserId));
+  const [replyHighlight, setReplyHighlight] = useState<string>(() => readUserPreference('slixer_reply_highlight', initialUserId, '#5865f2'));
   const [profileModal, setProfileModal] = useState<{ mode: 'self' | 'other'; user: GeneralUserProfile } | null>(null);
   const [showAddFriendsModal, setShowAddFriendsModal] = useState(false);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
@@ -78,10 +97,73 @@ export const GeneralSandbox: React.FC = () => {
   const [searchingPeople, setSearchingPeople] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    let current = true;
+    chatApi.accountSettings().then(({ settings }) => {
+      if (!current) return;
+      setCurrentTheme(settings.theme);
+      applyTheme(settings.theme, profile.generalId);
+      setReplyHighlight(settings.replyHighlight);
+      writeUserPreference('slixer_reply_highlight', profile.generalId, settings.replyHighlight);
+    }).catch((error) => {
+      if (current) setChatError(error instanceof Error ? error.message : 'Could not load account settings.');
+    });
+    return () => { current = false; };
+  }, [profile.generalId]);
+
+  const syncProfileAcrossViews = (patch: {
+    generalId: string;
+    username: string;
+    displayName: string;
+    pronouns?: string;
+    avatarUrl?: string | null;
+    bannerUrl?: string | null;
+    campus?: string;
+    department?: string;
+    batchYear?: string;
+    bio?: string;
+    status?: GeneralUserProfile['status'];
+  }) => {
+    const patchMessages = (list: GeneralMessage[]) => {
+      let changed = false;
+      const next = list.map((msg) => {
+        if (msg.senderId !== patch.generalId) return msg;
+        changed = true;
+        return { ...msg, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl };
+      });
+      return changed ? next : list;
+    };
+    setGlobalMessages(patchMessages);
+    setDmMessages(patchMessages);
+    setChannelMessages((old) => {
+      let anyChanged = false;
+      const next: Record<string, GeneralMessage[]> = {};
+      for (const [cid, list] of Object.entries(old)) {
+        const patched = patchMessages(list);
+        if (patched !== list) anyChanged = true;
+        next[cid] = patched;
+      }
+      return anyChanged ? next : old;
+    });
+    setConversations((old) => old.map((conv) => {
+      const isPeerDm = conv.type === 'dm' && patch.generalId !== profile.generalId && conv.memberIds?.includes(patch.generalId);
+      const lastMsgMatches = conv.lastMessage?.senderId === patch.generalId;
+      if (!isPeerDm && !lastMsgMatches) return conv;
+      return {
+        ...conv,
+        ...(isPeerDm ? { title: patch.displayName, subtitle: `@${patch.username}`, avatarUrl: patch.avatarUrl } : {}),
+        ...(lastMsgMatches && conv.lastMessage ? { lastMessage: { ...conv.lastMessage, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl } } : {}),
+      };
+    }));
+    setFriendSearchResults((old) => old.map((u) => u.generalId === patch.generalId ? { ...u, ...patch } : u));
+    setProfileModal((open) => open?.user.generalId === patch.generalId ? { ...open, user: { ...open.user, ...patch } } : open);
+  };
+
   const saveProfileImmediately = (updated: GeneralUserProfile) => {
     setProfile(updated);
     setProfileModal((current) => current ? { ...current, user: updated } : current);
     generalService.saveProfile(updated);
+    syncProfileAcrossViews(updated);
     void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status })
       .catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
   };
@@ -150,6 +232,36 @@ export const GeneralSandbox: React.FC = () => {
         socket.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
+            if (data.event === 'profile.updated' && data.profile?.auth_user_id) {
+              const saved = data.profile;
+              const status = (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'];
+              const patch = {
+                generalId: saved.auth_user_id as string,
+                username: saved.username as string,
+                displayName: saved.display_name as string,
+                pronouns: (saved.pronouns || 'Prefer not to say') as string,
+                avatarUrl: (saved.avatar_url || null) as string | null,
+                bannerUrl: (saved.banner_url || null) as string | null,
+                campus: (saved.iiser_campus || '') as string,
+                department: (saved.department || '') as string,
+                batchYear: (saved.batch_year || '') as string,
+                bio: (saved.bio || '') as string,
+                status,
+              };
+              if (patch.generalId === profile.generalId) {
+                const updated: GeneralUserProfile = { ...generalService.getProfile(), ...patch };
+                setProfile(updated);
+                generalService.saveProfile(updated);
+              }
+              syncProfileAcrossViews(patch);
+            }
+            if (data.event === 'account.settings.updated' && data.settings) {
+              const settings = data.settings as { theme: ThemeId; replyHighlight: string };
+              setCurrentTheme(settings.theme);
+              applyTheme(settings.theme, profile.generalId);
+              setReplyHighlight(settings.replyHighlight);
+              writeUserPreference('slixer_reply_highlight', profile.generalId, settings.replyHighlight);
+            }
             if (data.event === 'conversation.created' && data.conversation) {
               const incoming = { ...data.conversation, type: 'dm' as const, unreadCount: 0 };
               setConversations((old) => [incoming, ...old.filter((item) => item.id !== incoming.id)]);
@@ -158,9 +270,8 @@ export const GeneralSandbox: React.FC = () => {
               const msg = { ...data.message, clientRequestId: data.clientRequestId || data.message.clientRequestId } as GeneralMessage;
               if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => upsertMessage(old, msg));
               if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: upsertMessage(old[activeChat.id] || [], msg) }));
-              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) {
-                setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: msg } : item));
-              }
+              if (activeChat?.kind === 'global' && msg.conversationId === 'global') setGlobalMessages((old) => upsertMessage(old, msg));
+              if (msg.conversationId !== 'global') setConversations((old) => old.map((item) => item.id === msg.conversationId ? { ...item, lastMessage: msg } : item));
             }
           } catch { /* ignore malformed events */ }
         };
@@ -169,14 +280,14 @@ export const GeneralSandbox: React.FC = () => {
     };
     void connect();
     return () => { disposed = true; if (retryTimer) window.clearTimeout(retryTimer); socket?.close(); };
-  }, [activeChat?.id, activeChat?.kind]);
+  }, [activeChat?.id, activeChat?.kind, profile.generalId]);
 
   useEffect(() => {
     if (!activeChat) return;
     let current = true;
     if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) chatApi.messages(activeChat.id).then(({ messages }) => { if (current) setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
     if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] }))).catch((error) => setChatError(error.message));
-    if (activeChat.kind === 'global') setChatError('Global chat is temporarily unavailable while the authenticated chat service is enabled.');
+    if (activeChat.kind === 'global') chatApi.globalMessages().then(({ messages }) => { if (current) setGlobalMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
     return () => { current = false; };
   }, [activeChat?.id, activeChat?.kind]);
 
@@ -239,15 +350,36 @@ export const GeneralSandbox: React.FC = () => {
     if (!trimmed || !activeChat) return;
 
     if (activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')) return;
-    if (activeChat.kind === 'global') { setChatError('Global chat is temporarily unavailable.'); return; }
+    if (activeChat.kind === 'global') {
+      const clientRequestId = crypto.randomUUID();
+      const optimistic: GeneralMessage = {
+        id: `optimistic:${clientRequestId}`, clientRequestId, isPending: true,
+        conversationId: 'global', senderId: profile.generalId,
+        senderName: profile.displayName, senderUsername: profile.username,
+        avatarUrl: profile.avatarUrl, content: trimmed, createdAt: new Date().toISOString(),
+      };
+      setGlobalMessages((old) => [...old, optimistic]);
+      setInputText(''); setChatError('');
+      try {
+        const { message } = await chatApi.sendGlobalMessage(trimmed, clientRequestId);
+        setGlobalMessages((old) => upsertMessage(old, { ...message, clientRequestId }));
+      } catch (error) {
+        setGlobalMessages((old) => old.filter((message) => message.clientRequestId !== clientRequestId));
+        setInputText((current) => current || trimmed);
+        setChatError(error instanceof Error ? error.message : 'Message could not be sent.');
+      }
+      return;
+    }
     const clientRequestId = crypto.randomUUID();
     const optimistic: GeneralMessage = {
       id: `optimistic:${clientRequestId}`, clientRequestId, isPending: true,
       conversationId: activeChat.id, senderId: profile.generalId,
       senderName: profile.displayName, senderUsername: profile.username,
       avatarUrl: profile.avatarUrl, content: trimmed, createdAt: new Date().toISOString(),
-      replyPreview: replyTo ? `${replyTo.sender}: ${replyTo.text}` : null,
+      replyToId: replyTo?.id ?? null,
+      replyPreview: replyTo ?? null,
     };
+    const currentReply = replyTo;
     if (activeChat.kind === 'dm') {
       setDmMessages((old) => [...old, optimistic]);
       setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: optimistic } : item));
@@ -257,12 +389,14 @@ export const GeneralSandbox: React.FC = () => {
     setInputText(''); setReplyTo(null); setChatError('');
     try {
       if (activeChat.kind === 'dm') {
-        const { message } = await chatApi.sendMessage(activeChat.id, trimmed, clientRequestId);
-        setDmMessages((prev) => upsertMessage(prev, { ...message, clientRequestId }));
-        setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: { ...message, clientRequestId } } : item));
+        const { message } = await chatApi.sendMessage(activeChat.id, trimmed, clientRequestId, currentReply?.id ?? null, currentReply ?? null);
+        const merged = { ...message, clientRequestId, replyToId: message.replyToId ?? currentReply?.id ?? null, replyPreview: message.replyPreview ?? currentReply ?? null };
+        setDmMessages((prev) => upsertMessage(prev, merged));
+        setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: merged } : item));
       } else if (activeChat.kind === 'channel') {
-        const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed, clientRequestId);
-        setChannelMessages((prev) => ({ ...prev, [activeChat.id]: upsertMessage(prev[activeChat.id] ?? [], { ...message, clientRequestId }) }));
+        const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed, clientRequestId, currentReply?.id ?? null, currentReply ?? null);
+        const merged = { ...message, clientRequestId, replyToId: message.replyToId ?? currentReply?.id ?? null, replyPreview: message.replyPreview ?? currentReply ?? null };
+        setChannelMessages((prev) => ({ ...prev, [activeChat.id]: upsertMessage(prev[activeChat.id] ?? [], merged) }));
       }
     } catch (error) {
       if (activeChat.kind === 'dm') setDmMessages((old) => old.filter((message) => message.clientRequestId !== clientRequestId));
@@ -387,8 +521,11 @@ export const GeneralSandbox: React.FC = () => {
         ? dmMessages.map((m) => ({
             id: m.id,
             sender: m.senderName,
+            username: m.senderUsername,
+            avatarUrl: m.avatarUrl,
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
+            replyToId: m.replyToId,
             reply: m.replyPreview,
             pending: m.isPending,
           }))
@@ -396,22 +533,28 @@ export const GeneralSandbox: React.FC = () => {
         ? globalMessages.map((gm) => ({
             id: gm.id,
             sender: gm.senderName,
+            username: gm.senderUsername,
+            avatarUrl: gm.avatarUrl,
             time: new Date(gm.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: gm.content,
+            replyToId: null,
             reply: null,
             pending: false,
           }))
         : (channelMessages[activeChat.id] ?? []).map((m) => ({
             id: m.id,
             sender: m.senderName,
+            username: m.senderUsername,
+            avatarUrl: m.avatarUrl,
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
+            replyToId: m.replyToId,
             reply: m.replyPreview,
             pending: m.isPending,
           }));
 
     return (
-      <div className="slixer-general-shell">
+      <div className="slixer-general-shell" style={{ '--reply-highlight': replyHighlight } as React.CSSProperties}>
         <section className="slixer-chat-panel">
           <header className="slixer-chat-header">
             <button
@@ -427,9 +570,22 @@ export const GeneralSandbox: React.FC = () => {
               onClick={() => {
                 if (activeChat.kind === 'dm') {
                   const peer = conversations.find((c) => c.id === activeChat.id);
-                  const peerId = peer?.memberIds.find((id) => id !== profile.generalId);
+                  const peerId = peer?.memberIds.find((id) => id !== profile.generalId) || activeChat.id;
                   const result = friendSearchResults.find((u) => u.generalId === peerId);
-                  if (result) setProfileModal({ mode: 'other', user: result });
+                  setProfileModal({
+                    mode: 'other',
+                    user: result ?? {
+                      generalId: peerId,
+                      username: peer?.subtitle?.replace(/^@/, '') || activeChat.title.toLowerCase().replace(/\s+/g, '_'),
+                      displayName: peer?.title || activeChat.title,
+                      avatarUrl: peer?.avatarUrl ?? null,
+                      department: 'Member',
+                      batchYear: '',
+                      bio: '',
+                      status: 'online',
+                      privacy: { showCampus: true, showDepartment: true, allowCalls: true },
+                    },
+                  });
                 }
               }}
             >
@@ -450,33 +606,97 @@ export const GeneralSandbox: React.FC = () => {
           </header>
 
           <div className="slixer-message-list">
-            {renderedMessages.map((m) => (
-              <article
-                key={m.id}
-                className={`slixer-message ${m.pending ? 'is-pending' : ''}`}
-                onDoubleClick={() => setReplyTo({ sender: m.sender, text: m.text })}
-              >
-                <ProfileAvatar name={m.sender} size={42} />
-                <div className="slixer-message-body">
-                  {m.reply && (
-                    <div className="slixer-reply-preview">
-                      <span>{m.reply}</span>
+            {renderedMessages.map((m) => {
+              const swipeOffset = swipeState?.id === m.id ? swipeState.offset : 0;
+              const replyObj = m.reply && typeof m.reply === 'object' ? m.reply : null;
+              const originalMessage = m.replyToId ? renderedMessages.find((message) => message.id === m.replyToId) : undefined;
+              const replyText = replyObj?.content || (typeof m.reply === 'string' ? m.reply.split(':').slice(1).join(':').trim() : '') || originalMessage?.text || 'Original message unavailable';
+              const replySender = replyObj?.sender || (typeof m.reply === 'string' ? m.reply.split(':')[0] : '') || originalMessage?.sender || 'Original message';
+              const replyTargetId = m.replyToId ?? replyObj?.id ?? null;
+
+              return (
+                <article
+                  key={m.id}
+                  data-msg-id={m.id}
+                  className={`slixer-message ${m.pending ? 'is-pending' : ''} ${m.replyToId || m.reply ? 'has-reply-preview' : ''} ${highlightedMsgId === m.id ? 'is-highlighted' : ''} ${replyTo?.id === m.id ? 'is-reply-target' : ''}`}
+                  style={{
+                    transform: swipeOffset ? `translateX(${swipeOffset}px)` : undefined,
+                    transition: swipeOffset ? 'none' : 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                  onDoubleClick={() =>
+                    setReplyTo({ id: m.id, sender: m.sender, username: m.username, avatarUrl: m.avatarUrl, content: m.text })
+                  }
+                  onTouchStart={(e) => {
+                    const t = e.touches[0];
+                    swipeOriginRef.current = { id: m.id, x: t.clientX, y: t.clientY, triggered: false };
+                  }}
+                  onTouchMove={(e) => {
+                    const origin = swipeOriginRef.current;
+                    if (!origin || origin.id !== m.id) return;
+                    const t = e.touches[0];
+                    const dx = t.clientX - origin.x;
+                    const dy = t.clientY - origin.y;
+                    if (dx < -8 && Math.abs(dx) > Math.abs(dy)) {
+                      const offset = Math.max(-72, dx);
+                      setSwipeState({ id: m.id, offset });
+                      if (offset <= -48 && !origin.triggered) {
+                        origin.triggered = true;
+                        Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+                        setReplyTo({ id: m.id, sender: m.sender, username: m.username, avatarUrl: m.avatarUrl, content: m.text });
+                      }
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    swipeOriginRef.current = null;
+                    setSwipeState(null);
+                  }}
+                >
+                  <ProfileAvatar name={m.sender} user={{ display_name: m.sender, avatar_url: m.avatarUrl }} size={42} />
+                  <div className="slixer-message-body">
+                    {(m.replyToId || m.reply) && (
+                      <MessageReplyPreview
+                        sender={replySender}
+                        content={replyText}
+                        avatarUrl={replyObj?.avatarUrl ?? originalMessage?.avatarUrl}
+                        onClick={() => {
+                          if (!replyTargetId) return;
+                          const el = document.querySelector(`[data-msg-id="${replyTargetId}"]`);
+                          if (el) {
+                            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            setHighlightedMsgId(replyTargetId);
+                            setTimeout(() => setHighlightedMsgId((cur) => (cur === replyTargetId ? null : cur)), 1800);
+                          }
+                        }}
+                      />
+                    )}
+                    <div className="slixer-message-heading">
+                      <strong>{m.sender}</strong>
+                      <time>{m.pending ? 'Sending…' : m.time}</time>
+                      <button
+                        type="button"
+                        className="slixer-message-reply-action"
+                        title="Reply to message"
+                        aria-label={`Reply to message from ${m.sender}`}
+                        disabled={m.pending}
+                        onClick={() => setReplyTo({ id: m.id, sender: m.sender, username: m.username, avatarUrl: m.avatarUrl, content: m.text })}
+                      >
+                        <CornerUpLeft size={15} />
+                      </button>
                     </div>
-                  )}
-                  <div className="slixer-message-heading">
-                    <strong>{m.sender}</strong>
-                    <time>{m.pending ? 'Sending…' : m.time}</time>
+                    <div className="slixer-message-text">{m.text}</div>
                   </div>
-                  <div className="slixer-message-text">{m.text}</div>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
             <div ref={endRef} />
           </div>
 
           {replyTo && (
             <div className="mobile-reply-bar">
-              <span>Replying to {replyTo.sender}: {replyTo.text}</span>
+              <span className="mobile-reply-copy">
+                <span>Replying to <strong>{replyTo.sender}</strong></span>
+                <small>{replyTo.content || 'Message unavailable'}</small>
+              </span>
               <button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply">
                 <X size={16} />
               </button>
@@ -490,7 +710,13 @@ export const GeneralSandbox: React.FC = () => {
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 disabled={activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')}
-                placeholder={activeChat.kind === 'dm' && activeChat.id.startsWith('pending:') ? 'Opening chat…' : `Message ${activeChat.title}`}
+                placeholder={
+                  activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')
+                    ? 'Opening chat…'
+                    : replyTo
+                    ? `Message @${replyTo.username || replyTo.sender}`
+                    : `Message ${activeChat.title}`
+                }
                 autoComplete="off"
               />
               <button type="button" aria-label="Gift"><Gift size={20} /></button>
@@ -750,7 +976,8 @@ export const GeneralSandbox: React.FC = () => {
                     className={`theme-preview-card ${isSelected ? 'is-selected' : ''}`}
                     onClick={() => {
                       setCurrentTheme(theme.id);
-                      applyTheme(theme.id);
+                      applyTheme(theme.id, profile.generalId);
+                      void chatApi.saveAccountSettings({ theme: theme.id }).catch((error) => setChatError(error instanceof Error ? error.message : 'Theme could not be synced to your account.'));
                     }}
                   >
                     <div className="theme-mini-mock" style={{ background: theme.preview.bg }}>
@@ -771,6 +998,40 @@ export const GeneralSandbox: React.FC = () => {
                   </button>
                 );
               })}
+            </div>
+            <div style={{ marginTop: 16 }}>
+              <strong style={{ display: 'block', marginBottom: 8, fontSize: 13 }}>Reply Highlight Color</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {REPLY_HIGHLIGHT_OPTIONS.map((opt) => {
+                  const active = replyHighlight === opt.color;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setReplyHighlight(opt.color);
+                        writeUserPreference('slixer_reply_highlight', profile.generalId, opt.color);
+                        void chatApi.saveAccountSettings({ replyHighlight: opt.color }).catch((error) => setChatError(error instanceof Error ? error.message : 'Reply highlight could not be synced to your account.'));
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        border: active ? `2px solid ${opt.color}` : '1px solid rgba(255,255,255,0.12)',
+                        background: active ? 'rgba(255,255,255,0.08)' : 'transparent',
+                        color: 'inherit',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ width: 12, height: 12, borderRadius: '50%', background: opt.color }} />
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

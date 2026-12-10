@@ -243,7 +243,7 @@ export const generalService = {
   sendMessage: (
     conversationId: string,
     content: string,
-    replyTo?: { id: string; preview: string } | null
+    replyTo?: { id: string; sender: string; username?: string; avatarUrl?: string | null; content: string } | null
   ): GeneralMessage => {
     const me = generalService.getProfile();
     const msg: GeneralMessage = {
@@ -256,7 +256,7 @@ export const generalService = {
       content,
       createdAt: new Date().toISOString(),
       replyToId: replyTo?.id ?? null,
-      replyPreview: replyTo?.preview ?? null,
+      replyPreview: replyTo ?? null,
     };
     const all = readNs<Record<string, GeneralMessage[]>>('messages', DEFAULT_MESSAGES);
     all[conversationId] = [...(all[conversationId] ?? []), msg];

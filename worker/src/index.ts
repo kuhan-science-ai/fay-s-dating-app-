@@ -16,6 +16,9 @@ const corsHeaders = {
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: corsHeaders });
 type Profile = { id: string; auth_user_id: string; username: string; display_name: string; avatar_url: string | null };
 type User = { id: string; email?: string; user_metadata?: Record<string, unknown> };
+type AccountSettings = { theme: 'discord-grey' | 'amoled-black' | 'light-mode' | 'gta-vi'; replyHighlight: string };
+const DEFAULT_ACCOUNT_SETTINGS: AccountSettings = { theme: 'discord-grey', replyHighlight: '#5865f2' };
+const ACCOUNT_THEMES = new Set<AccountSettings['theme']>(['discord-grey', 'amoled-black', 'light-mode', 'gta-vi']);
 
 class ChatError extends Error { constructor(public status: number, message: string) { super(message); } }
 
@@ -88,6 +91,8 @@ function messageView(row: Record<string, any>) {
     id: row.id, conversationId: row.conversation_id || row.channel_id, senderId: row.sender_id,
     senderName: profile?.display_name || 'Member', senderUsername: profile?.username || '',
     content: row.content, createdAt: row.created_at,
+    replyToId: row.reply_to_id ?? null,
+    replyPreview: row.reply_preview ?? null,
   };
 }
 
@@ -114,6 +119,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
         method: 'PATCH', headers: { Prefer: 'return=representation' },
         body: JSON.stringify(updates),
       });
+      await publish(env, ['*'], { event: 'profile.updated', profile: rows[0] });
       return json({ profile: rows[0] });
     }
     try {
@@ -121,6 +127,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
         method: 'POST', headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ auth_user_id: user.id, ...updates }),
       });
+      await publish(env, ['*'], { event: 'profile.updated', profile: rows[0] });
       return json({ profile: rows[0] }, 201);
     } catch (error) {
       if (error instanceof ChatError && /duplicate key|unique constraint/i.test(error.message)) throw new ChatError(409, 'That username is already in use. Choose another.');
@@ -131,6 +138,35 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
 
   if (path === '/general/profile' && request.method === 'GET') return json({ profile: me });
 
+  if (path === '/general/settings' && request.method === 'GET') {
+    const saved = user.user_metadata?.slixer_settings;
+    return json({ settings: { ...DEFAULT_ACCOUNT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) } });
+  }
+
+  if (path === '/general/settings' && request.method === 'PUT') {
+    const body = await request.json() as Partial<AccountSettings>;
+    const saved = user.user_metadata?.slixer_settings;
+    const current = { ...DEFAULT_ACCOUNT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
+    const theme = body.theme && ACCOUNT_THEMES.has(body.theme) ? body.theme : current.theme;
+    const replyHighlight = typeof body.replyHighlight === 'string' && /^#[0-9a-f]{6}$/i.test(body.replyHighlight)
+      ? body.replyHighlight.toLowerCase()
+      : current.replyHighlight;
+    const settings: AccountSettings = { theme, replyHighlight };
+    const accessToken = request.headers.get('Authorization');
+    const response = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+      method: 'PATCH',
+      headers: {
+        apikey: env.SUPABASE_SERVICE_ROLE_KEY!,
+        Authorization: accessToken || '',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ data: { slixer_settings: settings } }),
+    });
+    if (!response.ok) throw new ChatError(502, 'Account settings could not be saved. Please try again.');
+    await publish(env, [user.id], { event: 'account.settings.updated', settings });
+    return json({ settings });
+  }
+
   if (path === '/general/users' && request.method === 'GET') {
     const q = (url.searchParams.get('q') || '').trim().replace(/[,*()]/g, '').slice(0, 48);
     if (q.length < 2) return json({ users: [] });
@@ -138,6 +174,31 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     const rows = await supabaseRequest<Profile[]>(env,
       `general_profiles?or=(username.ilike.${term},display_name.ilike.${term})&id=neq.${me.id}&select=id,username,display_name,avatar_url&limit=25`);
     return json({ users: rows.map((p) => ({ generalId: p.id, username: p.username, displayName: p.display_name, avatarUrl: p.avatar_url })) });
+  }
+
+  if (path === '/global/messages') {
+    if (request.method === 'GET') {
+      const rows = await supabaseRequest<Array<Record<string, any>>>(env,
+        'general_global_chat?select=id,sender_id,content,created_at,profile:general_profiles(username,display_name,avatar_url)&order=created_at.asc&limit=200');
+      return json({ messages: rows.map((row) => {
+        const profile = Array.isArray(row.profile) ? row.profile[0] : row.profile;
+        return { id: row.id, conversationId: 'global', senderId: row.sender_id, senderName: profile?.display_name || 'Member', senderUsername: profile?.username || '', avatarUrl: profile?.avatar_url || null, content: row.content, createdAt: row.created_at };
+      }) });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json() as { content?: string; clientRequestId?: string };
+      const content = (body.content || '').trim();
+      if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
+      const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
+        'general_global_chat?select=id,sender_id,content,created_at', {
+          method: 'POST', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ sender_id: me.id, content }),
+        });
+      const message = { id: row.id, conversationId: 'global', senderId: row.sender_id, senderName: me.display_name, senderUsername: me.username, avatarUrl: me.avatar_url, content: row.content, createdAt: row.created_at, clientRequestId: body.clientRequestId };
+      const profiles = await supabaseRequest<Array<{ auth_user_id: string }>>(env, 'general_profiles?select=auth_user_id');
+      await publish(env, profiles.map((profile) => profile.auth_user_id).filter(Boolean), { event: 'message.new', message, clientRequestId: body.clientRequestId });
+      return json({ message }, 201);
+    }
   }
 
   if (path === '/messages/conversations' && request.method === 'GET') {
@@ -187,16 +248,16 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isConversationMember(env, conversationId, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
+        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
       return json({ messages: rows.map(messageView) });
     }
     if (request.method === 'POST') {
-      const body = await request.json() as { content?: string; clientRequestId?: string };
+      const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
       const content = (body.content || '').trim();
       if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
       const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
-        'general_messages?select=id,conversation_id,sender_id,content,created_at,profile:general_profiles(username,display_name)', {
-          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ conversation_id: conversationId, sender_id: me.id, content }),
+        'general_messages?select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)', {
+          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ conversation_id: conversationId, sender_id: me.id, content, reply_to_id: body.replyToId ?? null, reply_preview: body.replyPreview ?? null }),
         });
       const message = { ...messageView({ ...row, profile: { username: me.username, display_name: me.display_name } }), clientRequestId: body.clientRequestId };
       const members = await supabaseRequest<Array<{ profile_id: string; general_profiles: { auth_user_id: string } | null }>>(env,
@@ -277,16 +338,16 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isServerMember(env, channel.server_id, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
+        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
       return json({ messages: rows.map(messageView) });
     }
     if (request.method === 'POST') {
-      const body = await request.json() as { content?: string; clientRequestId?: string };
+      const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
       const content = (body.content || '').trim();
       if (!content || content.length > 4000) throw new ChatError(400, 'Messages must be 1–4000 characters.');
       const [row] = await supabaseRequest<Array<Record<string, any>>>(env,
-        'general_server_messages?select=id,channel_id,sender_id,content,created_at', {
-          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ channel_id: channelId, sender_id: me.id, content }),
+        'general_server_messages?select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview', {
+          method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ channel_id: channelId, sender_id: me.id, content, reply_to_id: body.replyToId ?? null, reply_preview: body.replyPreview ?? null }),
         });
       const message = { ...messageView({ ...row, profile: { username: me.username, display_name: me.display_name } }), clientRequestId: body.clientRequestId };
       const members = await supabaseRequest<Array<{ general_profiles: { auth_user_id: string } | null }>>(env,
@@ -310,9 +371,11 @@ export class ChatHub {
     const url = new URL(request.url);
     if (url.pathname === '/publish' && request.method === 'POST') {
       const body = await request.json() as { users: string[]; event: unknown };
+      const broadcastAll = body.users.includes('*');
       const allowed = new Set(body.users);
+      const payload = JSON.stringify(body.event);
       for (const [socket, userId] of this.sockets) {
-        if (allowed.has(userId)) { try { socket.send(JSON.stringify(body.event)); } catch { this.sockets.delete(socket); } }
+        if (broadcastAll || allowed.has(userId)) { try { socket.send(payload); } catch { this.sockets.delete(socket); } }
       }
       return new Response('ok');
     }

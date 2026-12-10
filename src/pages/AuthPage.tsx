@@ -46,6 +46,21 @@ const profileFromUser = (user: User): GeneralUserProfile => {
   };
 };
 
+const profileFromSaved = (base: GeneralUserProfile, saved: Awaited<ReturnType<typeof chatApi.profile>>['profile']): GeneralUserProfile => ({
+  ...base,
+  generalId: saved.auth_user_id,
+  username: saved.username,
+  displayName: saved.display_name,
+  pronouns: saved.pronouns || 'Prefer not to say',
+  avatarUrl: saved.avatar_url,
+  bannerUrl: saved.banner_url || null,
+  campus: saved.iiser_campus || '',
+  department: saved.department || '',
+  batchYear: saved.batch_year || '',
+  bio: saved.bio || '',
+  status: (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'],
+});
+
 interface AuthPageProps {
   onAuthenticated: (profile: GeneralUserProfile) => void;
 }
@@ -61,6 +76,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const [pendingProfile, setPendingProfile] = useState<GeneralUserProfile | null>(null);
   const authCallbackHandled = useRef(false);
   const completingSignupFor = useRef<string | null>(null);
+  const resolvingProfileFor = useRef<string | null>(null);
 
   const completeSignupProfile = async (profile: GeneralUserProfile) => {
     if (completingSignupFor.current === profile.generalId) return;
@@ -78,38 +94,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     }
   };
 
-  const continueWithProfile = async (profile: GeneralUserProfile) => {
-    const draft = getSignupDraft();
-    if (draft && profile.username === draft.username && profile.displayName === draft.displayName) {
-      void completeSignupProfile(profile);
-      return;
-    }
-    if (!localStorage.getItem(usernameSetupKey(profile.generalId))) {
-      try {
-        const { profile: saved } = await chatApi.profile();
-        const restored: GeneralUserProfile = {
-          ...profile,
-          generalId: saved.auth_user_id,
-          username: saved.username,
-          displayName: saved.display_name,
-          pronouns: saved.pronouns || 'Prefer not to say',
-          avatarUrl: saved.avatar_url,
-          bannerUrl: saved.banner_url || null,
-          campus: saved.iiser_campus || '',
-          department: saved.department || '',
-          batchYear: saved.batch_year || '',
-          bio: saved.bio || '',
-          status: (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'],
-        };
-        localStorage.setItem(usernameSetupKey(profile.generalId), 'true');
-        onAuthenticated(restored);
-      } catch (err) {
-        if (err instanceof Error && /choose and save your username/i.test(err.message)) setPendingProfile(profile);
-        else setError(err instanceof Error ? err.message : 'Could not load your saved profile.');
+  const continueWithProfile = async (profile: GeneralUserProfile, user?: User) => {
+    if (resolvingProfileFor.current === profile.generalId) return;
+    resolvingProfileFor.current = profile.generalId;
+    try {
+      const { profile: saved } = await chatApi.profile();
+      localStorage.setItem(usernameSetupKey(profile.generalId), 'true');
+      localStorage.removeItem(SIGNUP_DRAFT_KEY);
+      onAuthenticated(profileFromSaved(profile, saved));
+    } catch (err) {
+      if (err instanceof Error && /choose and save your username/i.test(err.message)) {
+        const draft = getSignupDraft();
+        const hasSavedSignupNames = Boolean(user?.user_metadata?.username && user?.user_metadata?.display_name);
+        if ((draft && profile.username === draft.username && profile.displayName === draft.displayName) || hasSavedSignupNames) {
+          await completeSignupProfile(profile);
+        } else {
+          setPendingProfile(profile);
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not load your saved profile.');
       }
-      return;
+    } finally {
+      resolvingProfileFor.current = null;
     }
-    onAuthenticated(profile);
   };
 
   const finishGoogleSignIn = async (url: string) => {
@@ -137,20 +144,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
         : { data: { user: null }, error: null };
     if (sessionError) throw sessionError;
     if (!data.user) return;
-    continueWithProfile(profileFromUser(data.user));
+    await continueWithProfile(profileFromUser(data.user), data.user);
   };
 
   React.useEffect(() => {
     if (!Capacitor.isNativePlatform()) {
       const { data: { subscription } } = supabase?.auth.onAuthStateChange((_event, session) => {
         if (!session?.user) return;
-        const savedUsername = session.user.user_metadata?.username as string | undefined;
-        const savedDisplayName = session.user.user_metadata?.display_name as string | undefined;
-        if (savedUsername && savedDisplayName) {
-          window.setTimeout(() => void completeSignupProfile(profileFromUser(session.user)), 0);
-        } else {
-          continueWithProfile(profileFromUser(session.user));
-        }
+        window.setTimeout(() => void continueWithProfile(profileFromUser(session.user), session.user), 0);
       }) || { data: { subscription: null } };
       return () => subscription?.unsubscribe();
     }
@@ -228,13 +229,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
           password,
         });
         if (signInErr) throw signInErr;
-        if (data.user) {
-          if (data.user.user_metadata?.username && data.user.user_metadata?.display_name) {
-            await completeSignupProfile(profileFromUser(data.user));
-          } else {
-            continueWithProfile(profileFromUser(data.user));
-          }
-        }
+        if (data.user) await continueWithProfile(profileFromUser(data.user), data.user);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Authentication failed');

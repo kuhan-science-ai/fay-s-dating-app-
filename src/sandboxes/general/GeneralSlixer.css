@@ -5,10 +5,11 @@
   min-height: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 72px minmax(0, 1fr);
   overflow: hidden;
   background: var(--chat-bg);
   color: var(--text-primary);
+  font-family: var(--font-sans);
 }
 
 @media (min-width: 700px) {
@@ -47,8 +48,9 @@
 }
 
 .slixer-rail-btn.active {
-  background: #5b59f5;
-  box-shadow: 0 4px 18px rgba(42, 28, 154, 0.45);
+  background: var(--accent-primary);
+  border-radius: var(--radius-server-active, 10px);
+  box-shadow: 0 4px 18px rgba(88, 101, 242, 0.35);
 }
 
 .slixer-rail-btn.srv-1 { background: linear-gradient(145deg, #2b367e, #95178f); }
@@ -437,34 +439,72 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 13px 14px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 0;
 }
 
 .slixer-message {
+  position: relative;
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 11px;
   align-items: start;
+  margin-top: 7px;
+  padding: 0 16px 0 0;
 }
+.slixer-message + .slixer-message { margin-top: 7px; }
+.slixer-message:not(.is-grouped) + .slixer-message:not(.is-grouped) { margin-top: 13px; }
+.slixer-message-avatar-slot { display: block; width: 72px; min-width: 72px; height: 0; flex: none; }
+.slixer-message:not(.is-grouped) .slixer-message-avatar-slot { height: 72px; }
+.slixer-message-avatar { width: 72px; height: 72px; border-radius: 22px; }
 .slixer-message.is-pending { opacity: .72; }
+.slixer-message.is-highlighted {
+  background: color-mix(in srgb, var(--reply-highlight, #5865f2) 18%, transparent);
+  border-radius: 8px;
+  transition: background 0.35s ease;
+}
+.slixer-message.is-reply-target {
+  background: color-mix(in srgb, var(--reply-highlight, #5865f2) 14%, transparent);
+  border-left: 3px solid var(--reply-highlight, #5865f2);
+  padding-left: 11px;
+  border-radius: 4px;
+}
+.slixer-message.has-reply-preview:not(.is-grouped) .slixer-message-avatar-slot { box-sizing: border-box; height: 94px; padding-top: 22px; }
 .slixer-rail-btn.is-pending { opacity: .68; animation: pending-server-pulse 1.1s ease-in-out infinite alternate; }
 @keyframes pending-server-pulse { to { opacity: .4; } }
 
 .slixer-message-body { min-width: 0; }
 .slixer-message-heading {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 4px;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 25px;
+  padding-top: 1px;
+  color: var(--text-primary);
 }
-.slixer-message-heading strong { font-size: 16px; line-height: 20px; font-weight: 600; }
-.slixer-message-heading time { font-size: 12px; line-height: 15px; font-weight: 400; color: var(--text-muted); }
+.slixer-message-heading strong { font-size: 21px; line-height: 1.15; font-weight: 700; letter-spacing: -.35px; }
+.slixer-message-heading time { font-size: 18px; line-height: 1.2; font-weight: 400; color: #aaa6bc; }
+.slixer-message-reply-action { display: grid; width: 27px; height: 25px; flex: 0 0 auto; place-items: center; margin: -3px 0 -3px auto; padding: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text-muted); opacity: 0; cursor: pointer; transition: opacity 120ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.slixer-message:hover .slixer-message-reply-action,
+.slixer-message:focus-within .slixer-message-reply-action { opacity: 1; }
+.slixer-message-reply-action:hover { border-color: var(--border-subtle); background: var(--surface-primary); color: var(--text-primary); }
+.slixer-message-reply-action:disabled { opacity: .35; cursor: not-allowed; }
+.mobile-reply-bar { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 10px; margin: 0 12px; padding: 9px 11px; border: 1px solid var(--border-subtle); border-bottom: 0; border-radius: 12px 12px 0 0; background: color-mix(in srgb, var(--composer-bg) 88%, #7472ff 12%); color: var(--text-secondary); font-size: 12px; }
+.mobile-reply-copy { display: grid; min-width: 0; gap: 3px; }
+.mobile-reply-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-reply-copy strong { color: var(--text-primary); }
+.mobile-reply-copy small { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-reply-bar > button { display: grid; width: 28px; height: 28px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.mobile-reply-bar > button:hover { background: var(--surface-primary); color: var(--text-primary); }
+@media (hover: none) {
+  .slixer-message-reply-action { opacity: .72; }
+}
 .slixer-message-text {
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 21px;
+  line-height: 1.55;
   font-weight: 400;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -484,18 +524,18 @@
 
 .slixer-composer-wrap {
   flex: 0 0 auto;
-  padding: 9px 12px 13px;
+  padding: 8px 8px 12px;
 }
 
 .slixer-composer {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 11px;
+  gap: 12px;
+  padding: 8px 12px;
   background: var(--composer-bg);
   border: 1px solid var(--border-subtle);
-  border-radius: 19px;
-  min-height: 58px;
+  border-radius: var(--radius-card, 12px);
+  min-height: 48px;
 }
 
 .slixer-composer input {
@@ -505,17 +545,26 @@
   border: 0;
   outline: 0;
   color: var(--text-primary);
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 400;
 }
 
 .slixer-composer input::placeholder { color: var(--text-muted); }
 
 .slixer-composer button {
+  display: grid;
+  place-items: center;
   background: transparent;
   border: 0;
   color: var(--text-secondary);
-  padding: 5px;
+  padding: 4px;
   cursor: pointer;
+}
+
+.slixer-composer button svg {
+  width: 24px;
+  height: 24px;
 }
 
 /* Settings -> Appearance Modal & Theme Preview Cards */

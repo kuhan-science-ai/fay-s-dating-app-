@@ -43,6 +43,15 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
+// Keep Android Studio builds in sync with the current web app before packaging.
+tasks.register('syncWebApp', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'cmd', '/c', 'npm run android:sync'
+}
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('syncWebApp')
+}
+
 try {
     def servicesJSON = file('google-services.json')
     if (servicesJSON.text) {

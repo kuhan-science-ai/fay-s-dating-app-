@@ -64,14 +64,14 @@
 .nexus-message-row.nexus-chat-message.is-jump-target:hover { background:transparent; }
 .nexus-message-jump-flash { position:absolute; z-index:0; inset:0; border-radius:0; background:color-mix(in srgb,var(--primary) 22%,transparent); opacity:0; pointer-events:none; animation:nexus-message-jump-flash var(--jump-flash-duration) ease-in-out var(--jump-flash-count) both; }
 @keyframes nexus-message-jump-flash { 0%,100% { opacity:0; } 18%,72% { opacity:1; } }
-.nexus-message-avatar { display:grid; width:30px; height:30px; flex:none; place-items:center; border-radius:50%; background:var(--bg-elevated); color:var(--primary); font-size:12px; font-weight:800; }
-.nexus-message-avatar-spacer { width:30px; height:1px; flex:none; }
+.nexus-message-avatar { display:grid; width:40px; height:40px; flex:none; place-items:center; border-radius:50%; background:var(--bg-elevated); color:var(--primary); font-size:14px; font-weight:700; }
+.nexus-message-avatar-spacer { width:40px; height:1px; flex:none; }
 .nexus-message-main { min-width:0; }
 .nexus-message-meta { display:flex; align-items:center; gap:8px; color:#8b5cf6; font-size:11px; }
 .nexus-message-meta strong { font-weight:600; }
 .nexus-message-meta time { color:var(--text-subtle); font-size:9px; }
 .nexus-message-text-line { position:relative; }
-.nexus-message-main > p,.nexus-message-text-line > p { margin:0; color:var(--text-primary); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.nexus-message-main > p,.nexus-message-text-line > p { margin:0; color:var(--text-primary); font-size:16px; font-weight:400; line-height:22px; overflow-wrap:anywhere; }
 .nexus-message-main .nexus-message-emoji-only { font-size:38px; line-height:1.2; }
 .nexus-message-main .nexus-message-emoji-only .nexus-twemoji { width:1em; height:1em; vertical-align:-.12em; }
 .nexus-message-text-line > p.deleted { color:var(--text-subtle); font-style:italic; }

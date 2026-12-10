@@ -23,6 +23,14 @@ export interface GeneralReaction {
   userIds: string[];
 }
 
+export interface ReplyPreviewData {
+  id: string;
+  sender: string;
+  username?: string;
+  avatarUrl?: string | null;
+  content: string;
+}
+
 export interface GeneralMessage {
   id: string;
   conversationId: string;
@@ -33,7 +41,7 @@ export interface GeneralMessage {
   content: string;
   createdAt: string;
   replyToId?: string | null;
-  replyPreview?: string | null;
+  replyPreview?: ReplyPreviewData | string | null;
   reactions?: GeneralReaction[];
   isDeleted?: boolean;
   clientRequestId?: string;
