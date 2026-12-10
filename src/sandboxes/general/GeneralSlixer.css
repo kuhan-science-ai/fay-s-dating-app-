@@ -101,11 +101,11 @@
 }
 
 .slixer-panel-header h1 {
-  font-size: 22px;
-  line-height: 30px;
+  font-size: 18px;
+  line-height: 24px;
   margin: 0 0 12px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.3px;
 }
 
 .slixer-panel-header:has(.slixer-messages-title) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 18px; padding-bottom: 15px; }
@@ -125,7 +125,7 @@
   min-width: 0;
   padding: 0 8px;
   border: 0;
-  border-radius: 13px;
+  border-radius: var(--radius-button, 8px);
   background: var(--surface-primary);
   color: var(--text-primary);
   display: flex;
@@ -246,11 +246,11 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 61px;
+  min-height: 52px;
   padding: 8px 9px;
-  margin: 3px 0;
+  margin: 2px 0;
   border: 0;
-  border-radius: 13px;
+  border-radius: var(--radius-button, 8px);
   background: transparent;
   color: var(--text-primary);
   text-align: left;
