@@ -6,6 +6,7 @@ export interface Env {
   LIVEKIT_API_KEY?: string;
   LIVEKIT_API_SECRET?: string;
   LIVEKIT_URL?: string;
+  FCM_SERVER_KEY?: string;
 }
 
 const corsHeaders = {
@@ -98,6 +99,7 @@ function messageView(row: Record<string, any>) {
 
 async function handleChat(request: Request, env: Env): Promise<Response> {
   const user = await requireUser(request, env);
+  const me = await profileFor(env, user);
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/v1/, '');
 
@@ -134,8 +136,49 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       throw error;
     }
   }
-  const me = await profileFor(env, user);
 
+  if (path === '/calls' && request.method === 'POST') {
+    const body = await request.json() as { conversationId?: string; mode?: 'voice' | 'video' };
+    const conversationId = body.conversationId || '';
+    if (!/^[0-9a-f-]{36}$/i.test(conversationId) || !['voice', 'video'].includes(body.mode || '')) throw new ChatError(400, 'Choose a valid direct conversation and call type.');
+    const members = await supabaseRequest<Array<{ profile_id: string; general_profiles: Profile & { auth_user_id: string } }>>(env,
+      `general_conversation_members?conversation_id=eq.${encodeURIComponent(conversationId)}&select=profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url)`);
+    const mine = members.find((member) => member.profile_id === me.id);
+    if (!mine) throw new ChatError(403, 'You are not a member of this conversation.');
+    const peers = members.filter((member) => member.profile_id !== me.id);
+    if (!peers.length) throw new ChatError(400, 'This conversation has no other participants.');
+    const callId = crypto.randomUUID();
+    const room = `slixer-${callId}`;
+    const now = new Date().toISOString();
+    const invite = { id: callId, conversationId, room, mode: body.mode, status: 'ringing', callerId: user.id, callerName: me.display_name, callerUsername: me.username, callerAvatarUrl: me.avatar_url, participantIds: [user.id, ...peers.map((p) => p.general_profiles.auth_user_id)], createdAt: now, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    await supabaseRequest(env, 'general_calls', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ id: callId, conversation_id: conversationId, room, mode: body.mode, status: 'ringing', caller_id: user.id, participant_ids: invite.participantIds, created_at: now, expires_at: invite.expiresAt }) });
+    await publish(env, invite.participantIds, { event: 'call.invitation', call: invite });
+    return json({ call: invite }, 201);
+  }
+
+  if (path.startsWith('/calls/') && request.method === 'POST') {
+    const [, , callId, action] = path.split('/');
+    if (!/^[0-9a-f-]{36}$/i.test(callId || '') || !['accept', 'decline', 'end'].includes(action || '')) throw new ChatError(404, 'Call action not found.');
+    const call = await one<Record<string, any>>(env, 'general_calls', `id=eq.${encodeURIComponent(callId)}&select=*`);
+    const participants = call.participant_ids as string[];
+    if (!participants.includes(user.id)) throw new ChatError(403, 'You are not invited to this call.');
+    if (new Date(call.expires_at).getTime() < Date.now() && call.status === 'ringing') throw new ChatError(410, 'This call invitation expired.');
+    if (call.status === 'ended' || call.status === 'declined') throw new ChatError(410, 'This call has already ended.');
+    if (action === 'accept' && call.caller_id === user.id) throw new ChatError(409, 'Wait for another participant to accept the call.');
+    if (action === 'accept' && call.status !== 'ringing' && call.status !== 'active') throw new ChatError(409, 'This call cannot be accepted.');
+    if (action === 'decline' && call.status !== 'ringing') throw new ChatError(409, 'Only a ringing call can be declined.');
+    const status = action === 'accept' ? 'active' : action === 'decline' ? 'declined' : 'ended';
+    const changed = await supabaseRequest<Array<Record<string, unknown>>>(env, `general_calls?id=eq.${encodeURIComponent(callId)}&status=eq.${encodeURIComponent(call.status)}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ status, updated_at: new Date().toISOString() }) });
+    if (!changed.length) throw new ChatError(409, 'The call state changed. Refresh and try again.');
+    const updated = { id: call.id, conversationId: call.conversation_id, room: call.room, mode: call.mode, status, callerId: call.caller_id, participantIds: participants, createdAt: call.created_at, expiresAt: call.expires_at };
+    await publish(env, participants, { event: 'call.updated', call: updated });
+    return json({ call: updated });
+  }
+
+  if (path === '/calls/active' && request.method === 'GET') {
+    const rows = await supabaseRequest<Array<Record<string, any>>>(env, `general_calls?status=eq.active&participant_ids=cs.{${user.id}}&select=*&order=created_at.desc&limit=20`);
+    return json({ calls: rows });
+  }
   if (path === '/general/profile' && request.method === 'GET') return json({ profile: me });
 
   if (path === '/general/settings' && request.method === 'GET') {
@@ -432,8 +475,14 @@ export default {
         if (!env.LIVEKIT_API_KEY || !env.LIVEKIT_API_SECRET) return json({ error: 'LiveKit not configured.' }, 500);
         const user = await requireUser(request, env);
         const profile = await profileFor(env, user);
-        const body = await request.json().catch(() => ({})) as { room?: string };
-        const room = body.room || 'slixer-general-room';
+        const body = await request.json().catch(() => ({})) as { callId?: string };
+        if (!body.callId || !/^[0-9a-f-]{36}$/i.test(body.callId)) throw new ChatError(400, 'A valid call ID is required.');
+        const calls = await supabaseRequest<Array<{ id: string; room: string; participant_ids: string[]; status: string; expires_at: string }>>(env,
+          `general_calls?id=eq.${encodeURIComponent(body.callId)}&select=id,room,participant_ids,status,expires_at&limit=1`);
+        const call = calls[0];
+        if (!call || !call.participant_ids.includes(user.id)) throw new ChatError(403, 'You are not invited to this call.');
+        if (call.status !== 'active') throw new ChatError(410, 'This call is no longer active.');
+        const room = call.room;
         const now = Math.floor(Date.now() / 1000);
         const encode = (value: unknown) => btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
         const head = encode({ alg: 'HS256', typ: 'JWT' });

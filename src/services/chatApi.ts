@@ -43,6 +43,18 @@ export const chatApi = {
   sendChannelMessage: (channelId: string, content: string, clientRequestId?: string, replyToId?: string | null, replyPreview?: ApiReplyPreview | null) => request<{ message: ApiMessage }>(`/servers/channels/${encodeURIComponent(channelId)}/messages`, { method: 'POST', body: JSON.stringify({ content, clientRequestId, replyToId: replyToId ?? null, replyPreview: replyPreview ?? null }) }),
   globalMessages: () => request<{ messages: ApiMessage[] }>('/global/messages'),
   sendGlobalMessage: (content: string, clientRequestId?: string) => request<{ message: ApiMessage }>('/global/messages', { method: 'POST', body: JSON.stringify({ content, clientRequestId }) }),
+  startCall: (conversationId: string, mode: 'voice' | 'video') => request<{ call: CallInvite }>('/calls', { method: 'POST', body: JSON.stringify({ conversationId, mode }) }),
+  updateCall: (callId: string, action: 'accept' | 'decline' | 'end') => request<{ call: CallInvite }>(`/calls/${encodeURIComponent(callId)}/${action}`, { method: 'POST' }),
+  activeCalls: () => request<{ calls: CallInvite[] }>('/calls/active'),
+  liveKitToken: async (callId: string) => {
+    if (!supabase) throw new Error('Sign in to call.');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error('Your session expired. Sign in again.');
+    const response = await fetch(`${apiBase}/api/livekit/token`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ callId }) });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || `Call request failed (${response.status})`);
+    return body as { token: string; url: string };
+  },
   socketUrl: async () => {
     if (!supabase) throw new Error('Sign in to use chat.');
     const { data: { session } } = await supabase.auth.getSession();
@@ -54,3 +66,5 @@ export const chatApi = {
     return base.toString();
   },
 };
+
+export type CallInvite = { id: string; conversationId: string; room?: string; mode: 'voice' | 'video'; status: 'ringing' | 'active' | 'declined' | 'ended' | 'missed' | 'failed'; callerId?: string; callerName?: string; callerUsername?: string; callerAvatarUrl?: string | null; participantIds?: string[]; createdAt?: string; expiresAt?: string };

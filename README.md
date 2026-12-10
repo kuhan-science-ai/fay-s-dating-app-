@@ -26,6 +26,14 @@ The SPL sandbox remains a separate experience with its own theme and anonymous i
 
 Sign-in and registration are intentionally deferred. Mock data is used for both sandboxes, with clean integration points in `src/services/authBridge.ts` (`AuthIntegrationBridge`).
 
+## Calling setup and current limits
+
+The General DM call flow uses LiveKit for foreground media. Apply `supabase/migrations/0004_general_calls.sql` to the configured Supabase project before deploying the Worker. Configure the Worker secrets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and `LIVEKIT_URL`; the LiveKit secret stays server side. The frontend only needs the existing `VITE_API_BASE_URL` and `VITE_SUPABASE_*` settings. Call buttons require a persisted DM conversation and authenticated profiles.
+
+The Android manifest declares microphone, camera, and notification permission capabilities. The app requests media permissions from the browser media API when joining a call, but notification permission prompts and native call notifications are not wired yet. Background, locked-screen, and terminated-app incoming calls need an Android FCM project (`google-services.json`), push credentials and a native notification/call action implementation. No iOS project is present in this checkout. Calls have no durable call-history message integration yet. Run `npm run android:sync` after applying native changes.
+
+The calling UI and LiveKit connection code compile, but actual audio/video, Android permission prompts, push delivery, and device/network recovery have not been verified on physical devices. This workspace has no `adb`, connected-device tooling, Android push credentials, or deployed migration/Worker access, so do not treat production calling as validated until those steps are completed.
+
 ## Opening & Running in Android Studio
 
 1. Open **Android Studio** -> **Open** -> select `C:\dating app-fay's\android`.

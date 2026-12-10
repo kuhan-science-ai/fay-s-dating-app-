@@ -226,6 +226,7 @@ export function App() {
         </div>
         <button
           type="button"
+          className="sandbox-sign-out"
           onClick={() => {
             localStorage.removeItem('slixer_auth_active');
             supabase?.auth.signOut().catch(() => {});
@@ -233,22 +234,6 @@ export function App() {
           }}
           aria-label="Sign Out"
           title="Sign Out"
-          style={{
-            position: 'absolute',
-            right: 12,
-            top: 10,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            padding: '6px 10px',
-            borderRadius: 8,
-            border: '1px solid var(--border-subtle)',
-            background: 'var(--surface-primary)',
-            color: 'var(--text-secondary)',
-            fontSize: 11,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
         >
           <LogOut size={13} />
           <span>Sign Out</span>

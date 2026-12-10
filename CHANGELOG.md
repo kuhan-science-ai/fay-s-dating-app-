@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-10 — Calling foundation
+
+- Replaced the local-only call mock with authenticated DM call creation, real-time invitations, accept/decline/end state changes, and a LiveKit media screen.
+- Added server-side participant-scoped LiveKit token issuance and a Supabase migration for persistent call records.
+- Added Android microphone, camera, and notification permission declarations and documented setup requirements and unverified device flows.
+- Background/terminated-app push notifications, durable call history, iOS support, and real-device validation remain incomplete pending native push setup, deployment, and devices.
+
 ## 2026-12-10
 
 - Aligned the General messenger with the Discord-inspired mobile design tokens and Inter typography.

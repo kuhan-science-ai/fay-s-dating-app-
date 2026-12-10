@@ -61,6 +61,8 @@
 .slixer-rail-btn.add-srv { background: rgba(255, 255, 255, 0.09); color: #c6ffc9; font-size: 24px; }
 .slixer-rail-btn.add-srv { border: 1px dashed rgba(156, 255, 194, 0.42); transition: border-radius 160ms ease, background 160ms ease, transform 160ms ease; }
 .slixer-rail-btn.add-srv:hover { border-radius: 13px; background: rgba(54, 211, 153, 0.2); transform: rotate(90deg); }
+.slixer-desktop-chat-rail,
+.slixer-desktop-chat-nav { display: none; }
 
 .slixer-rail-divider {
   height: 1px;
@@ -105,17 +107,17 @@
 }
 
 .slixer-panel-header h1 {
-  font-size: 18px;
+  font-size: 20px;
   line-height: 24px;
   margin: 0 0 12px;
   font-weight: 700;
   letter-spacing: -0.3px;
 }
 
-.slixer-panel-header:has(.slixer-messages-title) { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 18px; padding-bottom: 15px; }
-.slixer-messages-title { min-width: 0; }
+.slixer-panel-header:has(.slixer-messages-title) { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 14px; padding-bottom: 14px; }
+.slixer-messages-title { min-width: 0; flex: 1 1 auto; }
 .slixer-messages-title h1 { margin: 0; }
-.slixer-messages-title span { display: block; margin-top: 3px; color: var(--text-muted, #a9a5b8); font-size: 11px; line-height: 1.3; }
+.slixer-messages-title span { display: block; margin-top: 3px; color: var(--text-muted, #a9a5b8); font-size: 12px; line-height: 1.3; white-space: nowrap; }
 
 .slixer-panel-actions {
   display: flex;
@@ -146,8 +148,10 @@
   background: #5d5df5;
   font-size: 22px;
 }
-.slixer-panel-actions .slixer-find-people { height: 42px; padding: 0 11px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-primary); font-size: 12px; }
-.slixer-panel-actions .slixer-new-chat { width: 42px; height: 42px; min-width: 42px; border-radius: 12px; padding: 0; box-shadow: 0 5px 16px rgba(93, 93, 245, .25); }
+.slixer-panel-actions .slixer-find-people { height: 46px; padding: 0 11px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-primary); font-size: 12px; }
+.slixer-panel-actions .slixer-find-people svg { width: 20px; height: 20px; }
+.slixer-panel-actions .slixer-new-chat { width: 46px; height: 46px; min-width: 46px; border-radius: 12px; padding: 0; box-shadow: 0 5px 16px rgba(93, 93, 245, .25); }
+.slixer-panel-actions .slixer-new-chat svg { width: 22px; height: 22px; }
 .slixer-panel-actions button { transition: transform 140ms ease, filter 140ms ease; }
 .slixer-panel-actions button:hover { filter: brightness(1.1); transform: translateY(-1px); }
 
@@ -190,13 +194,43 @@
 .chat-primary-btn { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 15px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #6967ff, #514fe3); color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 7px 18px rgba(82,80,225,.23); cursor: pointer; }
 
 @media (max-width: 370px) {
-  .slixer-panel-header:has(.slixer-messages-title) { align-items: flex-start; padding-inline: 10px; }
-  .slixer-messages-title span { display: none; }
-  .slixer-panel-actions .slixer-find-people { width: 40px; min-width: 40px; padding: 0; justify-content: center; }
-  .slixer-panel-actions .slixer-find-people span { display: none; }
   .slixer-modal { padding: 18px; border-radius: 18px; }
   .server-action-grid { grid-template-columns: 1fr; }
   .server-action-card { min-height: 112px; }
+}
+
+@media (max-width: 699px) {
+  .slixer-general-shell { grid-template-columns: 70px minmax(0, 1fr); }
+  .slixer-server-rail { width: 70px; min-width: 70px; gap: 12px; }
+  .slixer-nav-panel { width: 100%; max-width: none; min-width: 0; }
+  .slixer-panel-header { min-width: 0; padding: 12px 10px; }
+  .slixer-panel-header:has(.slixer-messages-title) { gap: 6px; padding: 10px; }
+  .slixer-messages-title { flex: 1 1 0; min-width: 0; }
+  .slixer-messages-title h1 { font-size: 20px; line-height: 24px; white-space: nowrap; }
+  .slixer-messages-title span { font-size: 12px; white-space: nowrap; }
+  .slixer-panel-actions { gap: 6px; }
+  .slixer-panel-actions .slixer-find-people,
+  .slixer-panel-actions .slixer-new-chat { height: 46px; }
+  .slixer-nav-content { min-width: 0; overflow-x: hidden; padding: 9px 8px calc(86px + env(safe-area-inset-bottom, 0px)); }
+  .slixer-nav-row { min-width: 0; }
+  .slixer-nav-row > button { min-width: 0; }
+  .slixer-row-copy { min-width: 0; }
+  .slixer-row-copy strong { font-size: 15px; font-weight: 600; }
+  .slixer-row-copy span { font-size: 14px; }
+  .slixer-row-time { white-space: nowrap; }
+  .slixer-user-bar { min-height: calc(75px + env(safe-area-inset-bottom, 0px)); padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (max-width: 400px) {
+  .slixer-panel-actions .slixer-find-people,
+  .slixer-panel-actions .slixer-new-chat { width: 42px; min-width: 42px; padding: 0; justify-content: center; }
+  .slixer-panel-actions .slixer-find-people span { display: none; }
+}
+
+@media (min-width: 401px) and (max-width: 520px) {
+  .slixer-panel-actions .slixer-find-people { width: 42px; min-width: 42px; padding: 0; justify-content: center; }
+  .slixer-panel-actions .slixer-find-people span { display: none; }
+  .slixer-panel-actions .slixer-new-chat { width: 42px; min-width: 42px; }
 }
 
 .slixer-server-heading h2 {
@@ -295,11 +329,13 @@
 
 .slixer-row-time {
   align-self: flex-start;
+  flex: 0 0 auto;
   font-size: 12px;
   line-height: 15px;
   font-weight: 500;
   color: #c4b5d3;
   padding-top: 2px;
+  white-space: nowrap;
 }
 
 .slixer-section-label {
@@ -697,42 +733,40 @@
 .profile-sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: transparent;
+  background: var(--modal-bg, #171727);
   display: flex;
-  z-index: 90;
-}
-
-@keyframes profileDrawerUp {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-@keyframes profileDrawerDown {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(100%);
-  }
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: hidden;
+  z-index: 1000;
+  opacity: 1;
+  isolation: isolate;
 }
 
 .profile-sheet {
   width: 100%;
   height: 100dvh;
+  max-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
   background: var(--modal-bg);
   color: var(--text-primary);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: profileDrawerUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-shadow: none;
+  opacity: 1;
+  transition: opacity 200ms ease;
+  will-change: opacity;
 }
 
+.profile-sheet.opening,
 .profile-sheet.closing {
-  animation: profileDrawerDown 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .profile-edit-header {
@@ -777,11 +811,20 @@
 }
 
 .profile-scroll-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding: 0 16px 20px;
+  padding: 0 16px calc(20px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.profile-save-error { color: #ff7b86; font-size: 12px; line-height: 1.4; padding: 9px 12px; border: 1px solid rgba(255, 80, 96, .32); border-radius: 10px; background: rgba(120, 24, 38, .24); }
+.profile-save-btn:disabled { opacity: .6; cursor: progress; }
+
+@media (max-width: 520px) {
+  .profile-sheet { width: 100%; border-radius: 0; }
 }
 
 .profile-avatar-row {
@@ -797,7 +840,7 @@
   position: relative;
   padding: 4px;
   border-radius: 50%;
-  background: var(--modal-bg);
+  background: transparent;
 }
 
 .profile-status-dot {
@@ -884,21 +927,32 @@
 
 .profile-tabs {
   display: flex;
-  gap: 18px;
+  gap: 4px;
   border-bottom: 1px solid var(--border-subtle);
   padding: 0 4px;
+  min-width: 0;
+  flex: 0 0 auto;
 }
 
 .profile-tabs button {
+  flex: 1 1 0;
+  min-width: 0;
   background: transparent;
   border: 0;
   border-bottom: 2px solid transparent;
-  padding: 10px 2px;
+  padding: 10px 3px;
   color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
+
+.profile-tabs.is-profile-tabs { position: relative; }
+.profile-tabs.is-profile-tabs::after { position: absolute; left: var(--profile-tab-offset, 0); bottom: -1px; width: var(--profile-tab-width, 25%); height: 2px; border-radius: 2px; background: var(--accent-primary); content: ''; transition: left 220ms cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.profile-tabs.is-profile-tabs button.active { border-bottom-color: transparent; }
+.profile-tab-panel { min-width: 0; animation: profilePanelIn 180ms ease both; touch-action: pan-y; }
+.profile-tab-panel :where(h2,h3,p,span) { overflow-wrap: anywhere; }
+@keyframes profilePanelIn { from { opacity: .45; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
 
 .profile-tabs button.active {
   color: var(--text-primary);
@@ -998,9 +1052,9 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-  background: var(--background-tertiary);
-  border-top: 1px solid var(--border-subtle);
+  padding: 8px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: transparent;
+  border-top: 0;
 }
 
 .profile-dock-btn {
@@ -1020,9 +1074,9 @@
 
 .profile-nitro-bar {
   flex: 0 0 auto;
-  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--border-subtle);
-  background: var(--background-tertiary);
+  padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 0;
+  background: transparent;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1041,4 +1095,44 @@
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
+}
+
+@media (min-width: 900px) {
+  .slixer-general-shell.is-conversation-open { grid-template-columns: 72px 260px minmax(0, 1fr); }
+  .slixer-general-shell.is-conversation-open .slixer-desktop-chat-rail { display: flex; }
+  .slixer-general-shell.is-conversation-open .slixer-desktop-chat-nav { display: flex; position: relative; width: auto; max-width: none; grid-column: 2; grid-row: 1; }
+  .slixer-general-shell.is-conversation-open .slixer-chat-panel { grid-column: 3; grid-row: 1; z-index: 1; }
+}
+
+@media (max-width: 899px) {
+  .slixer-general-shell.is-conversation-open { width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-x: clip; }
+  .slixer-general-shell.is-conversation-open .slixer-chat-panel { grid-column: 1; width: 100%; min-width: 0; }
+}
+
+/* Use the phone conversation layout on touch screens even when WebView reports
+   a wide CSS viewport (common with device scaling and embedded WebViews). */
+@media (hover: none) and (pointer: coarse) and (max-width: 1200px) {
+  .slixer-general-shell { width: 100%; min-width: 0; grid-template-columns: 70px minmax(0, 1fr); }
+  .slixer-general-shell:not(.is-conversation-open) .slixer-server-rail { width: 70px; min-width: 70px; }
+  .slixer-general-shell:not(.is-conversation-open) .slixer-nav-panel { width: 100%; max-width: none; min-width: 0; }
+  .slixer-general-shell.is-conversation-open { display: block; position: relative; width: 100%; min-width: 0; overflow: hidden; }
+  .slixer-general-shell.is-conversation-open .slixer-desktop-chat-rail,
+  .slixer-general-shell.is-conversation-open .slixer-desktop-chat-nav { display: none !important; }
+  .slixer-general-shell.is-conversation-open .slixer-chat-panel {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    grid-column: auto;
+    grid-row: auto;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+  }
+  .slixer-chat-header { gap: 5px; padding-inline: 8px; min-width: 0; }
+  .slixer-chat-peer { flex: 1 1 0 !important; min-width: 0; overflow: hidden; }
+  .slixer-chat-peer .nexus-avatar { width: 34px !important; height: 34px !important; }
+  .slixer-chat-header h2 { min-width: 0; }
+  .slixer-chat-tools { flex: 0 0 auto; gap: 1px; }
+  .slixer-chat-tools button { width: 34px; height: 36px; padding: 5px; }
+  .slixer-chat-tools button svg { width: 19px; height: 19px; }
 }

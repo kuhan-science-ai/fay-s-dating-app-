@@ -41,8 +41,11 @@ html, body, #root {
 
 .sandbox-switcher-bar {
   flex: 0 0 auto;
-  display: flex;
-  justify-content: center;
+  min-height: 67px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
   padding: 8px 12px;
   background: var(--background-tertiary);
   border-bottom: 1px solid var(--border-subtle);
@@ -52,8 +55,10 @@ html, body, #root {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  width: 100%;
+  width: min(100%, 340px);
+  min-width: 0;
   max-width: 340px;
+  justify-self: center;
   padding: 4px;
   border-radius: 12px;
   background: var(--background-secondary);
@@ -64,7 +69,8 @@ html, body, #root {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 12px;
+  min-width: 0;
+  padding: 8px 10px;
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -73,6 +79,29 @@ html, body, #root {
   font-weight: 600;
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease;
+}
+
+.sandbox-sign-out {
+  position: static;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-primary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 390px) {
+  .sandbox-switcher-bar { padding-inline: 8px; }
+  .sandbox-sign-out { padding-inline: 6px; }
+  .sandbox-sign-out span { display: none; }
+  .switcher-btn { gap: 4px; padding-inline: 6px; }
 }
 
 .switcher-btn.active-general {

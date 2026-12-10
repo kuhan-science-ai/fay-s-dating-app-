@@ -30,6 +30,8 @@ import { chatApi } from '../../services/chatApi';
 import { applyTheme, getSavedTheme, THEMES, type ThemeId } from '../../services/theme';
 import { readUserPreference, writeUserPreference } from '../../services/userPreferences';
 import { pushBackHandler } from '../../services/backHandler';
+import { CallOverlay } from './CallOverlay';
+import type { CallInvite } from '../../services/chatApi';
 import type {
   GeneralCallSession,
   GeneralConversation,
@@ -76,6 +78,9 @@ export const GeneralSandbox: React.FC = () => {
   const swipeOriginRef = useRef<{ id: string; x: number; y: number; triggered: boolean } | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [activeCall, setActiveCall] = useState<GeneralCallSession | null>(null);
+  const [incomingCall, setIncomingCall] = useState<CallInvite | null>(null);
+  const [outgoingCall, setOutgoingCall] = useState<CallInvite | null>(null);
+  const [callError, setCallError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => getSavedTheme(initialUserId));
   const [replyHighlight, setReplyHighlight] = useState<string>(() => readUserPreference('slixer_reply_highlight', initialUserId, '#5865f2'));
@@ -159,13 +164,12 @@ export const GeneralSandbox: React.FC = () => {
     setProfileModal((open) => open?.user.generalId === patch.generalId ? { ...open, user: { ...open.user, ...patch } } : open);
   };
 
-  const saveProfileImmediately = (updated: GeneralUserProfile) => {
+  const saveProfileImmediately = async (updated: GeneralUserProfile) => {
+    await chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status });
     setProfile(updated);
     setProfileModal((current) => current ? { ...current, user: updated } : current);
     generalService.saveProfile(updated);
     syncProfileAcrossViews(updated);
-    void chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status })
-      .catch((error) => setChatError(error instanceof Error ? error.message : 'Profile could not be synced.'));
   };
 
   useEffect(() => {
@@ -273,6 +277,16 @@ export const GeneralSandbox: React.FC = () => {
               if (activeChat?.kind === 'global' && msg.conversationId === 'global') setGlobalMessages((old) => upsertMessage(old, msg));
               if (msg.conversationId !== 'global') setConversations((old) => old.map((item) => item.id === msg.conversationId ? { ...item, lastMessage: msg } : item));
             }
+            if (data.event === 'call.invitation' && data.call && data.call.callerId !== initialUserId) setIncomingCall(data.call as CallInvite);
+            if (data.event === 'call.updated' && data.call) {
+              const updated = data.call as CallInvite;
+              if (updated.status === 'active' && (outgoingCall?.id === updated.id || incomingCall?.id === updated.id)) {
+                const callerLabel = updated.callerName || outgoingCall?.callerName || incomingCall?.callerName || 'Caller';
+                setActiveCall({ id: updated.id, conversationId: updated.conversationId, title: callerLabel, mode: updated.mode, participants: [callerLabel], startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), isMuted: false, isCameraOn: updated.mode === 'video' });
+                setIncomingCall(null); setOutgoingCall(null);
+              }
+              if (['declined', 'ended', 'missed', 'failed'].includes(updated.status)) { setIncomingCall((call) => call?.id === updated.id ? null : call); setOutgoingCall((call) => call?.id === updated.id ? null : call); setActiveCall((call) => call?.id === updated.id ? null : call); }
+            }
           } catch { /* ignore malformed events */ }
         };
         socket.onclose = () => { if (!disposed) retryTimer = window.setTimeout(connect, 2000); };
@@ -280,7 +294,7 @@ export const GeneralSandbox: React.FC = () => {
     };
     void connect();
     return () => { disposed = true; if (retryTimer) window.clearTimeout(retryTimer); socket?.close(); };
-  }, [activeChat?.id, activeChat?.kind, profile.generalId]);
+  }, [activeChat?.id, activeChat?.kind, profile.generalId, initialUserId, incomingCall?.id, outgoingCall?.id]);
 
   useEffect(() => {
     if (!activeChat) return;
@@ -324,6 +338,7 @@ export const GeneralSandbox: React.FC = () => {
       const tB = b.lastMessage?.createdAt ?? '';
       return tB.localeCompare(tA);
     });
+  const currentServer = servers.find((server) => server.id === navMode) ?? null;
 
   const openDirectMessage = async (user: GeneralUserProfile) => {
     const pendingId = `pending:${user.generalId}:${Date.now()}`;
@@ -456,62 +471,19 @@ export const GeneralSandbox: React.FC = () => {
   };
 
   const startCall = (title: string, mode: GeneralCallSession['mode']) => {
-    setActiveCall({
-      id: `call_${Date.now()}`,
-      conversationId: activeChat?.id ?? 'voice_room',
-      title,
-      mode,
-      participants: [profile.displayName, title],
-      startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      isMuted: false,
-      isCameraOn: mode === 'video' || mode === 'group_video',
-    });
+    if (!activeChat || activeChat.kind !== 'dm') { setCallError('Calls are available from a direct message.'); return; }
+    void chatApi.startCall(activeChat.id, mode.includes('video') ? 'video' : 'voice').then(({ call }) => setOutgoingCall({ ...call, callerName: title, status: 'ringing', mode: call.mode })).catch((error) => setCallError(error instanceof Error ? error.message : 'Could not start call.'));
   };
 
   if (activeCall) {
     return (
-    <div className="mobile-call-overlay">
-        <div className="mobile-call-header">
-          <span className="sandbox-badge general">GENERAL • {activeCall.mode.replace('_', ' ').toUpperCase()}</span>
-          <h2>{activeCall.title}</h2>
-          <p>Connected since {activeCall.startedAt}</p>
-        </div>
-        <div className="mobile-call-grid">
-          {activeCall.participants.map((p) => (
-            <div key={p} className="mobile-call-tile">
-              <ProfileAvatar name={p} size={56} />
-              <span>{p}</span>
-            </div>
-          ))}
-        </div>
-        <div className="mobile-call-controls">
-          <button
-            type="button"
-            className={`call-ctrl-btn ${activeCall.isMuted ? 'is-off' : ''}`}
-            onClick={() => setActiveCall({ ...activeCall, isMuted: !activeCall.isMuted })}
-            aria-label="Toggle microphone"
-          >
-            {activeCall.isMuted ? <MicOff size={22} /> : <Mic size={22} />}
-          </button>
-          <button
-            type="button"
-            className={`call-ctrl-btn ${!activeCall.isCameraOn ? 'is-off' : ''}`}
-            onClick={() => setActiveCall({ ...activeCall, isCameraOn: !activeCall.isCameraOn })}
-            aria-label="Toggle camera"
-          >
-            {activeCall.isCameraOn ? <Video size={22} /> : <VideoOff size={22} />}
-          </button>
-          <button
-            type="button"
-            className="call-ctrl-btn is-end"
-            onClick={() => setActiveCall(null)}
-            aria-label="End call"
-          >
-            <PhoneOff size={22} />
-          </button>
-        </div>
-      </div>
+      <CallOverlay call={{ ...activeCall, mode: activeCall.mode.includes('video') ? 'video' : 'voice', status: 'active' }} selfName={profile.displayName} selfAvatar={profile.avatarUrl} onClose={() => setActiveCall(null)} onError={setCallError} />
     );
+  }
+
+  if (incomingCall || outgoingCall) {
+    const invite = incomingCall || outgoingCall!;
+    return <div className="call-invite-backdrop"><section className="call-invite-card"><button className="call-invite-dismiss" aria-label="Dismiss" onClick={() => { setIncomingCall(null); setOutgoingCall(null); }}><X /></button><ProfileAvatar name={invite.callerName || invite.callerUsername || 'Caller'} user={{ display_name: invite.callerName, username: invite.callerUsername, avatar_url: invite.callerAvatarUrl }} size={96} /><span>{outgoingCall ? 'Calling…' : 'Incoming'} {invite.mode} call</span><h2>{invite.callerName || invite.callerUsername || 'Slixer user'}</h2>{callError && <p role="alert">{callError}</p>}{incomingCall ? <div className="call-invite-actions"><button className="decline" onClick={() => void chatApi.updateCall(invite.id, 'decline').then(() => setIncomingCall(null)).catch((error) => setCallError(error.message))}><PhoneOff />Decline</button><button className="accept" onClick={() => void chatApi.updateCall(invite.id, 'accept').then(({ call }) => { setActiveCall({ id: call.id, conversationId: call.conversationId, title: invite.callerName || 'Call', mode: call.mode, participants: [invite.callerName || 'Caller'], startedAt: new Date().toLocaleTimeString(), isMuted: false, isCameraOn: call.mode === 'video' }); setIncomingCall(null); }).catch((error) => setCallError(error.message))}><Phone />Accept</button></div> : <button className="decline" onClick={() => void chatApi.updateCall(invite.id, 'end').finally(() => setOutgoingCall(null))}><PhoneOff />Cancel call</button>}</section></div>;
   }
 
   // Shared Chat View for DMs, Global Chat, and Server Channels
@@ -554,7 +526,30 @@ export const GeneralSandbox: React.FC = () => {
           }));
 
     return (
-      <div className="slixer-general-shell" style={{ '--reply-highlight': replyHighlight } as React.CSSProperties}>
+      <div className="slixer-general-shell is-conversation-open" style={{ '--reply-highlight': replyHighlight } as React.CSSProperties}>
+        <aside className="slixer-server-rail slixer-desktop-chat-rail" aria-label="Servers">
+          <button type="button" className={`slixer-rail-btn ${navMode === 'dms' ? 'active' : ''}`} aria-label="Direct Messages" onClick={() => { setNavMode('dms'); setActiveChat(null); }}>●</button>
+          {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
+          <div className="slixer-rail-spacer" />
+        </aside>
+        <section className="slixer-nav-panel slixer-desktop-chat-nav" aria-label="Conversation navigation">
+          <header className="slixer-panel-header"><h1>{navMode === 'dms' ? 'Messages' : currentServer?.name ?? 'Server'}</h1></header>
+          <div className="slixer-nav-content">
+            {navMode === 'dms' ? sortedConversations.map((conv) => (
+              <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => { setDmMessages([]); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}>
+                <ProfileAvatar name={conv.title} size={32} />
+                <div className="slixer-row-copy"><strong>{conv.title}</strong><span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span></div>
+                <span className="slixer-row-time">{conv.lastMessage ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span>
+              </button>
+            )) : currentServer?.channels.map((channel) => (
+              <button key={channel.id} type="button" className="slixer-nav-row" onClick={() => setActiveChat({ kind: 'channel', id: channel.id, title: channel.name })}><Hash size={18} /><div className="slixer-row-copy"><strong>{channel.name}</strong></div></button>
+            ))}
+          </div>
+          <footer className="slixer-user-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 }}><ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={44} /><div className="slixer-user-meta"><strong>{profile.displayName}</strong><span>Online</span></div></div>
+            <button type="button" className="slixer-act-btn" style={{ width: 44, height: 44 }} onClick={() => setSettingsOpen(true)} aria-label="Appearance Settings"><Palette size={22} /></button>
+          </footer>
+        </section>
         <section className="slixer-chat-panel">
           <header className="slixer-chat-header">
             <button
@@ -566,6 +561,7 @@ export const GeneralSandbox: React.FC = () => {
               <ChevronLeft size={26} />
             </button>
             <div
+              className="slixer-chat-peer"
               style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, cursor: activeChat.kind === 'dm' ? 'pointer' : 'default' }}
               onClick={() => {
                 if (activeChat.kind === 'dm') {
@@ -753,8 +749,6 @@ export const GeneralSandbox: React.FC = () => {
     );
   }
 
-  const currentServer = servers.find((server) => server.id === navMode) ?? null;
-
   return (
     <div className="slixer-general-shell">
       {/* Left Vertical Server Rail */}
@@ -830,7 +824,7 @@ export const GeneralSandbox: React.FC = () => {
                       style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
                       onClick={() => { setDmMessages([]); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
                     >
-                      <ProfileAvatar name={conv.title} size={28} />
+                      <ProfileAvatar name={conv.title} size={34} />
                       <div className="slixer-row-copy">
                         <strong>{conv.title}</strong>
                         <span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span>
@@ -874,7 +868,7 @@ export const GeneralSandbox: React.FC = () => {
           style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, cursor: 'pointer' }}
           onClick={() => setProfileModal({ mode: 'self', user: profile })}
         >
-          <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={40} />
+          <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={44} />
           <div className="slixer-user-meta">
             <strong>{profile.displayName}</strong>
             <span>Online</span>
@@ -883,14 +877,14 @@ export const GeneralSandbox: React.FC = () => {
         <button
           type="button"
           className="slixer-act-btn"
-          style={{ width: 40, height: 40 }}
+          style={{ width: 44, height: 44 }}
           onClick={() => setSettingsOpen(true)}
           aria-label="Appearance Settings"
         >
-          <Palette size={18} />
+          <Palette size={22} />
         </button>
-        <button type="button" className="slixer-act-btn" style={{ width: 40, height: 40 }} aria-label="Notifications">
-          <Bell size={18} />
+        <button type="button" className="slixer-act-btn" style={{ width: 44, height: 44 }} aria-label="Notifications">
+          <Bell size={22} />
         </button>
       </footer>
 

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   BadgeCheck,
@@ -25,7 +26,7 @@ interface ProfileModalProps {
   mode: 'self' | 'other';
   profile: GeneralUserProfile;
   onClose: () => void;
-  onSaveSelf?: (updated: GeneralUserProfile) => void;
+  onSaveSelf?: (updated: GeneralUserProfile) => void | Promise<void>;
   onMessagePeer?: (profile: GeneralUserProfile) => void;
   onCallPeer?: (profile: GeneralUserProfile) => void;
 }
@@ -40,14 +41,28 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [isOpening, setIsOpening] = useState(true);
+  const closingRef = useRef(false);
+  const closeTimer = useRef<number | null>(null);
 
-  const handleClose = () => {
-    if (isClosing) return;
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setIsOpening(false));
+    return () => {
+      cancelAnimationFrame(frame);
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     setIsClosing(true);
-    setTimeout(() => {
+    closeTimer.current = window.setTimeout(() => {
       onClose();
-    }, 230);
-  };
+    }, 260);
+  }, [onClose]);
 
   useEffect(() => {
     if (isEditing) {
@@ -60,9 +75,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       handleClose();
       return true;
     });
-  }, [isEditing, isClosing]);
+  }, [handleClose, isEditing]);
   const [activeTab, setActiveTab] = useState<'main' | 'board' | 'activity' | 'wishlist'>('main');
   const [editTab, setEditTab] = useState<'main' | 'server'>('main');
+  const profileTouch = useRef<{ x: number; y: number } | null>(null);
+  const profileTabs = (mode === 'self' ? ['main', 'board', 'activity', 'wishlist'] : ['main', 'activity', 'wishlist']) as Array<'main' | 'board' | 'activity' | 'wishlist'>;
+  const handleProfileTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    const touch = event.touches[0];
+    profileTouch.current = { x: touch.clientX, y: touch.clientY };
+  };
+  const handleProfileTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const origin = profileTouch.current;
+    profileTouch.current = null;
+    if (!origin) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - origin.x;
+    const dy = touch.clientY - origin.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+    const current = profileTabs.indexOf(activeTab);
+    const next = Math.max(0, Math.min(profileTabs.length - 1, current + (dx < 0 ? 1 : -1)));
+    if (next !== current) setActiveTab(profileTabs[next]);
+  };
 
   // Edit form state
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -99,9 +132,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSave = () => {
-    if (onSaveSelf) {
-      onSaveSelf({
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    setSaveError('');
+    try {
+      if (onSaveSelf) {
+        await onSaveSelf({
         ...profile,
         displayName: displayName.trim() || profile.displayName,
         pronouns: pronouns.trim() || 'He/Him',
@@ -109,9 +146,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         department: department.trim() || profile.department,
         avatarUrl: avatarUrl ?? null,
         bannerUrl: bannerUrl ?? null,
-      });
+        });
+      }
+      setIsEditing(false);
+      handleClose();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not save your profile. Please try again.');
+    } finally {
+      setIsSaving(false);
     }
-    onClose();
   };
 
   const showNotice = (msg: string) => {
@@ -120,16 +163,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   if (mode === 'self' && isEditing) {
-    return (
-      <div className="profile-sheet-backdrop">
-        <div className={`profile-sheet${isClosing ? ' closing' : ''}`}>
+    return createPortal((
+      <div className={`profile-sheet-backdrop${isOpening ? ' opening' : ''}${isClosing ? ' closing' : ''}`}>
+        <div className={`profile-sheet${isOpening ? ' opening' : ''}${isClosing ? ' closing' : ''}`} role="dialog" aria-modal="true" aria-label="Edit profile">
           <header className="profile-edit-header">
             <button type="button" className="slixer-back-btn" onClick={() => setIsEditing(false)} aria-label="Cancel">
               <X size={22} />
             </button>
             <h3>Profile</h3>
-            <button type="button" className="profile-save-btn" onClick={handleSave}>
-              Save
+            <button type="button" className="profile-save-btn" onClick={() => void handleSave()} disabled={isSaving}>
+              {isSaving ? 'Saving…' : 'Save'}
             </button>
           </header>
 
@@ -181,6 +224,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             {uploadError && (
               <p style={{ color: '#ed4245', fontSize: 12, margin: 0 }}>{uploadError}</p>
             )}
+            {saveError && <p className="profile-save-error" role="alert">{saveError}</p>}
 
             <div className="profile-form-card">
               <label>
@@ -231,12 +275,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
         </div>
       </div>
-    );
+    ), document.body);
   }
 
-  return (
-    <div className="profile-sheet-backdrop" onClick={handleClose}>
-      <div className={`profile-sheet${isClosing ? ' closing' : ''}`} onClick={(e) => e.stopPropagation()}>
+  return createPortal((
+    <div className={`profile-sheet-backdrop${isOpening ? ' opening' : ''}${isClosing ? ' closing' : ''}`} onClick={handleClose}>
+      <div className={`profile-sheet${isOpening ? ' opening' : ''}${isClosing ? ' closing' : ''}`} role="dialog" aria-modal="true" aria-label={`${profile.displayName} profile`} onClick={(e) => e.stopPropagation()}>
         <div className="profile-scroll-body">
           <div
             className="profile-banner"
@@ -306,15 +350,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           )}
 
-          <div className="profile-tabs">
-            <button type="button" className={activeTab === 'main' ? 'active' : ''} onClick={() => setActiveTab('main')}>Main</button>
+          <div className="profile-tabs is-profile-tabs" role="tablist" aria-label="Profile sections" style={{ '--profile-tab-width': `${100 / profileTabs.length}%`, '--profile-tab-offset': `${(100 / profileTabs.length) * profileTabs.indexOf(activeTab)}%` } as React.CSSProperties}>
+            <button type="button" role="tab" aria-selected={activeTab === 'main'} className={activeTab === 'main' ? 'active' : ''} onClick={() => setActiveTab('main')}>Main</button>
             {mode === 'self' && (
-              <button type="button" className={activeTab === 'board' ? 'active' : ''} onClick={() => setActiveTab('board')}>Board</button>
+              <button type="button" role="tab" aria-selected={activeTab === 'board'} className={activeTab === 'board' ? 'active' : ''} onClick={() => setActiveTab('board')}>Board</button>
             )}
-            <button type="button" className={activeTab === 'activity' ? 'active' : ''} onClick={() => setActiveTab('activity')}>Activity</button>
-            <button type="button" className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Wishlist</button>
+            <button type="button" role="tab" aria-selected={activeTab === 'activity'} className={activeTab === 'activity' ? 'active' : ''} onClick={() => setActiveTab('activity')}>Activity</button>
+            <button type="button" role="tab" aria-selected={activeTab === 'wishlist'} className={activeTab === 'wishlist' ? 'active' : ''} onClick={() => setActiveTab('wishlist')}>Wishlist</button>
           </div>
 
+          <div className="profile-tab-panel" role="tabpanel" onTouchStart={handleProfileTouchStart} onTouchEnd={handleProfileTouchEnd} onTouchCancel={() => { profileTouch.current = null; }}>
           {activeTab === 'main' ? (
             <div className="profile-cards-stack">
               {mode === 'self' && (
@@ -382,6 +427,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <p>No recent {activeTab} to display.</p>
             </div>
           )}
+          </div>
         </div>
 
         {actionNotice && (
@@ -400,5 +446,5 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         )}
       </div>
     </div>
-  );
+  ), document.body);
 };
