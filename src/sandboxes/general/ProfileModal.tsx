@@ -111,7 +111,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         bannerUrl: bannerUrl ?? null,
       });
     }
-    setIsEditing(false);
+    onClose();
   };
 
   const showNotice = (msg: string) => {
