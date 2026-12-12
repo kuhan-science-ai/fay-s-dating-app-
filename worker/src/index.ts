@@ -289,8 +289,14 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isConversationMember(env, conversationId, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name,avatar_url)&order=created_at.asc&limit=200`);
-      return json({ messages: rows.map(messageView) });
+        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview&order=created_at.asc&limit=200`);
+      const senderIds = [...new Set(rows.map((row) => row.sender_id).filter(Boolean))];
+      const profiles = senderIds.length
+        ? await supabaseRequest<Array<Profile>>(env,
+          `general_profiles?id=in.(${senderIds.join(',')})&select=id,username,display_name,avatar_url`)
+        : [];
+      const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
+      return json({ messages: rows.map((row) => messageView({ ...row, profile: profilesById.get(row.sender_id) })) });
     }
     if (request.method === 'POST') {
       const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
