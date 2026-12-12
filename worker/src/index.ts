@@ -249,12 +249,11 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     const ids = members.map((m) => m.conversation_id);
     if (!ids.length) return json({ conversations: [] });
     const conversations = await supabaseRequest<Array<Record<string, any>>>(env,
-      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url,banner_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name,avatar_url))&order=created_at.desc`);
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url,banner_url))&order=created_at.desc`);
     const result = conversations.map((c) => {
       const people = (c.general_conversation_members || []).map((m: any) => m.general_profiles).filter(Boolean);
       const peer = people.find((p: Profile) => p.auth_user_id !== user.id) || me;
-      const last = (c.general_messages || []).sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))[0];
-      return { id: c.id, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, bannerUrl: peer.banner_url || null, memberIds: people.map((p: Profile) => p.auth_user_id), lastMessage: last ? { ...messageView({ ...last, profile: last.general_profiles }) } : null };
+      return { id: c.id, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, bannerUrl: peer.banner_url || null, memberIds: people.map((p: Profile) => p.auth_user_id), lastMessage: null };
     }).sort((a, b) => (b.lastMessage?.createdAt || '').localeCompare(a.lastMessage?.createdAt || ''));
     return json({ conversations: result });
   }
