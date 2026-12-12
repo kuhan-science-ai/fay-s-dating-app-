@@ -67,7 +67,7 @@ export const GeneralSandbox: React.FC = () => {
   const initialUserId = localStorage.getItem('slixer_auth_active') || '';
   const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
-  const [conversations, setConversations] = useState<GeneralConversation[]>([]);
+  const [conversations, setConversations] = useState<GeneralConversation[]>(() => generalService.getConversations());
   const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
   const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
   const [globalMessages, setGlobalMessages] = useState<GeneralMessage[]>([]);
@@ -237,8 +237,11 @@ export const GeneralSandbox: React.FC = () => {
   useEffect(() => {
     chatApi.conversations().then(({ conversations: rows }) => setConversations((old) => {
       const next = rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 }));
-      const ids = new Set(next.map((item) => item.id));
-      return [...next, ...old.filter((item) => !ids.has(item.id))];
+      const serverIds = new Set(next.map((item) => item.id));
+      const oldById = new Map(old.map((item) => [item.id, item]));
+      const merged = [...next.map((item) => ({ ...oldById.get(item.id), ...item })), ...old.filter((item) => !serverIds.has(item.id))];
+      generalService.saveConversations(merged);
+      return merged;
     })).catch((error) => setChatError(error.message));
     chatApi.servers().then(({ servers: rows }) => setServers((old) => {
       const ids = new Set(rows.map((server) => server.id));
