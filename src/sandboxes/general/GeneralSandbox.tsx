@@ -119,6 +119,8 @@ export const GeneralSandbox: React.FC = () => {
 
   const syncProfileAcrossViews = (patch: {
     generalId: string;
+    profileId?: string;
+    authUserId?: string;
     username: string;
     displayName: string;
     pronouns?: string;
@@ -133,7 +135,7 @@ export const GeneralSandbox: React.FC = () => {
     const patchMessages = (list: GeneralMessage[]) => {
       let changed = false;
       const next = list.map((msg) => {
-        if (msg.senderId !== patch.generalId) return msg;
+        if (msg.senderId !== patch.profileId && msg.senderId !== patch.generalId) return msg;
         changed = true;
         return { ...msg, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl, avatarUrl: patch.avatarUrl, senderUsername: patch.username };
       });
@@ -153,16 +155,16 @@ export const GeneralSandbox: React.FC = () => {
     });
     setConversations((old) => old.map((conv) => {
       const isPeerDm = conv.type === 'dm' && patch.generalId !== profile.generalId && conv.memberIds?.includes(patch.generalId);
-      const lastMsgMatches = conv.lastMessage?.senderId === patch.generalId;
+      const lastMsgMatches = conv.lastMessage?.senderId === patch.profileId || conv.lastMessage?.senderId === patch.generalId;
       if (!isPeerDm && !lastMsgMatches) return conv;
       return {
         ...conv,
-        ...(isPeerDm ? { title: patch.displayName, subtitle: `@${patch.username}`, avatarUrl: patch.avatarUrl } : {}),
+        ...(isPeerDm ? { title: patch.displayName, subtitle: `@${patch.username}`, avatarUrl: patch.avatarUrl, bannerUrl: patch.bannerUrl } : {}),
         ...(lastMsgMatches && conv.lastMessage ? { lastMessage: { ...conv.lastMessage, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl, avatarUrl: patch.avatarUrl, senderUsername: patch.username } } : {}),
       };
     }));
-    setFriendSearchResults((old) => old.map((u) => u.generalId === patch.generalId ? { ...u, ...patch } : u));
-    setProfileModal((open) => open?.user.generalId === patch.generalId ? { ...open, user: { ...open.user, ...patch } } : open);
+    setFriendSearchResults((old) => old.map((u) => u.generalId === patch.profileId || u.authUserId === patch.generalId ? { ...u, ...patch } : u));
+    setProfileModal((open) => open && (open.user.generalId === patch.generalId || open.user.profileId === patch.profileId || open.user.authUserId === patch.generalId) ? { ...open, user: { ...open.user, ...patch } } : open);
   };
 
   const saveProfileImmediately = async (updated: GeneralUserProfile) => {
@@ -170,6 +172,8 @@ export const GeneralSandbox: React.FC = () => {
     const persisted: GeneralUserProfile = {
       ...updated,
       generalId: saved.auth_user_id,
+      profileId: saved.id,
+      authUserId: saved.auth_user_id,
       username: saved.username,
       displayName: saved.display_name,
       pronouns: saved.pronouns || updated.pronouns,
@@ -256,6 +260,8 @@ export const GeneralSandbox: React.FC = () => {
               const status = (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'];
               const patch = {
                 generalId: saved.auth_user_id as string,
+                profileId: saved.id as string,
+                authUserId: saved.auth_user_id as string,
                 username: saved.username as string,
                 displayName: saved.display_name as string,
                 pronouns: (saved.pronouns || 'Prefer not to say') as string,
@@ -566,7 +572,7 @@ export const GeneralSandbox: React.FC = () => {
           <div className="slixer-nav-content">
             {navMode === 'dms' ? sortedConversations.map((conv) => (
               <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => { setDmMessages([]); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}>
-                <ProfileAvatar name={conv.title} size={32} />
+                <ProfileAvatar name={conv.title} user={{ avatar_url: conv.avatarUrl }} size={32} />
                 <div className="slixer-row-copy"><strong>{conv.title}</strong><span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span></div>
                 <span className="slixer-row-time">{conv.lastMessage ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span>
               </button>
@@ -604,6 +610,7 @@ export const GeneralSandbox: React.FC = () => {
                       username: peer?.subtitle?.replace(/^@/, '') || activeChat.title.toLowerCase().replace(/\s+/g, '_'),
                       displayName: peer?.title || activeChat.title,
                       avatarUrl: peer?.avatarUrl ?? null,
+                      bannerUrl: peer?.bannerUrl ?? null,
                       department: 'Member',
                       batchYear: '',
                       bio: '',

@@ -15,7 +15,7 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: corsHeaders });
-type Profile = { id: string; auth_user_id: string; username: string; display_name: string; avatar_url: string | null };
+type Profile = { id: string; auth_user_id: string; username: string; display_name: string; avatar_url: string | null; banner_url?: string | null };
 type User = { id: string; email?: string; user_metadata?: Record<string, unknown> };
 type AccountSettings = { theme: 'discord-grey' | 'amoled-black' | 'light-mode' | 'gta-vi'; replyHighlight: string };
 const DEFAULT_ACCOUNT_SETTINGS: AccountSettings = { theme: 'discord-grey', replyHighlight: '#5865f2' };
@@ -214,8 +214,8 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     if (q.length < 2) return json({ users: [] });
     const term = encodeURIComponent(`*${q}*`);
     const rows = await supabaseRequest<Profile[]>(env,
-      `general_profiles?or=(username.ilike.${term},display_name.ilike.${term})&id=neq.${me.id}&select=id,username,display_name,avatar_url&limit=25`);
-    return json({ users: rows.map((p) => ({ generalId: p.id, username: p.username, displayName: p.display_name, avatarUrl: p.avatar_url })) });
+      `general_profiles?or=(username.ilike.${term},display_name.ilike.${term})&id=neq.${me.id}&select=id,auth_user_id,username,display_name,avatar_url,banner_url&limit=25`);
+    return json({ users: rows.map((p) => ({ generalId: p.id, authUserId: p.auth_user_id, username: p.username, displayName: p.display_name, avatarUrl: p.avatar_url, bannerUrl: p.banner_url || null })) });
   }
 
   if (path === '/global/messages') {
@@ -249,12 +249,12 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     const ids = members.map((m) => m.conversation_id);
     if (!ids.length) return json({ conversations: [] });
     const conversations = await supabaseRequest<Array<Record<string, any>>>(env,
-      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name))&order=created_at.desc`);
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url,banner_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name,avatar_url))&order=created_at.desc`);
     const result = conversations.map((c) => {
       const people = (c.general_conversation_members || []).map((m: any) => m.general_profiles).filter(Boolean);
       const peer = people.find((p: Profile) => p.auth_user_id !== user.id) || me;
       const last = (c.general_messages || []).sort((a: any, b: any) => b.created_at.localeCompare(a.created_at))[0];
-      return { id: c.id, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: people.map((p: Profile) => p.auth_user_id), lastMessage: last ? { ...messageView({ ...last, profile: last.general_profiles }) } : null };
+      return { id: c.id, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, bannerUrl: peer.banner_url || null, memberIds: people.map((p: Profile) => p.auth_user_id), lastMessage: last ? { ...messageView({ ...last, profile: last.general_profiles }) } : null };
     }).sort((a, b) => (b.lastMessage?.createdAt || '').localeCompare(a.lastMessage?.createdAt || ''));
     return json({ conversations: result });
   }
@@ -278,10 +278,10 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
       await supabaseRequest(env, 'general_conversation_members', {
         method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([{ conversation_id: conversationId, profile_id: me.id }, { conversation_id: conversationId, profile_id: peer.id }]),
       });
-      await publish(env, [user.id], { event: 'conversation.created', conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
-      await publish(env, [peer.auth_user_id], { event: 'conversation.created', conversation: { id: conversationId, title: me.display_name, subtitle: `@${me.username}`, avatarUrl: me.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
+      await publish(env, [user.id], { event: 'conversation.created', conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, bannerUrl: peer.banner_url || null, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
+      await publish(env, [peer.auth_user_id], { event: 'conversation.created', conversation: { id: conversationId, title: me.display_name, subtitle: `@${me.username}`, avatarUrl: me.avatar_url, bannerUrl: me.banner_url || null, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
     }
-    return json({ conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
+    return json({ conversation: { id: conversationId, title: peer.display_name, subtitle: `@${peer.username}`, avatarUrl: peer.avatar_url, bannerUrl: peer.banner_url || null, memberIds: [user.id, peer.auth_user_id], lastMessage: null } });
   }
 
   const dmMessages = path.match(/^\/messages\/conversations\/([^/]+)\/messages$/);
