@@ -135,7 +135,7 @@ export const GeneralSandbox: React.FC = () => {
       const next = list.map((msg) => {
         if (msg.senderId !== patch.generalId) return msg;
         changed = true;
-        return { ...msg, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl };
+        return { ...msg, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl, avatarUrl: patch.avatarUrl, senderUsername: patch.username };
       });
       return changed ? next : list;
     };
@@ -158,7 +158,7 @@ export const GeneralSandbox: React.FC = () => {
       return {
         ...conv,
         ...(isPeerDm ? { title: patch.displayName, subtitle: `@${patch.username}`, avatarUrl: patch.avatarUrl } : {}),
-        ...(lastMsgMatches && conv.lastMessage ? { lastMessage: { ...conv.lastMessage, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl } } : {}),
+        ...(lastMsgMatches && conv.lastMessage ? { lastMessage: { ...conv.lastMessage, senderName: patch.displayName, senderAvatarUrl: patch.avatarUrl, avatarUrl: patch.avatarUrl, senderUsername: patch.username } } : {}),
       };
     }));
     setFriendSearchResults((old) => old.map((u) => u.generalId === patch.generalId ? { ...u, ...patch } : u));
@@ -166,11 +166,25 @@ export const GeneralSandbox: React.FC = () => {
   };
 
   const saveProfileImmediately = async (updated: GeneralUserProfile) => {
-    await chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status });
-    setProfile(updated);
-    setProfileModal((current) => current ? { ...current, user: updated } : current);
-    generalService.saveProfile(updated);
-    syncProfileAcrossViews(updated);
+    const { profile: saved } = await chatApi.saveProfile({ username: updated.username, displayName: updated.displayName, pronouns: updated.pronouns, avatarUrl: updated.avatarUrl, bannerUrl: updated.bannerUrl, campus: updated.campus, department: updated.department, batchYear: updated.batchYear, bio: updated.bio, status: updated.status });
+    const persisted: GeneralUserProfile = {
+      ...updated,
+      generalId: saved.auth_user_id,
+      username: saved.username,
+      displayName: saved.display_name,
+      pronouns: saved.pronouns || updated.pronouns,
+      avatarUrl: saved.avatar_url,
+      bannerUrl: saved.banner_url || null,
+      campus: saved.iiser_campus || '',
+      department: saved.department || '',
+      batchYear: saved.batch_year || '',
+      bio: saved.bio || '',
+      status: (['online', 'idle', 'dnd', 'offline'].includes(saved.status || '') ? saved.status : 'offline') as GeneralUserProfile['status'],
+    };
+    setProfile(persisted);
+    setProfileModal((current) => current ? { ...current, user: persisted } : current);
+    generalService.saveProfile(persisted);
+    syncProfileAcrossViews(persisted);
   };
 
   useEffect(() => {
@@ -509,7 +523,7 @@ export const GeneralSandbox: React.FC = () => {
             id: m.id,
             sender: m.senderName,
             username: m.senderUsername,
-            avatarUrl: m.avatarUrl,
+            avatarUrl: m.avatarUrl ?? m.senderAvatarUrl,
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
             replyToId: m.replyToId,
@@ -521,7 +535,7 @@ export const GeneralSandbox: React.FC = () => {
             id: gm.id,
             sender: gm.senderName,
             username: gm.senderUsername,
-            avatarUrl: gm.avatarUrl,
+            avatarUrl: gm.avatarUrl ?? gm.senderAvatarUrl,
             time: new Date(gm.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: gm.content,
             replyToId: null,

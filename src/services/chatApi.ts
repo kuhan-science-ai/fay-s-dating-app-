@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 
 const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 type ApiReplyPreview = { id: string; sender: string; username?: string; avatarUrl?: string | null; content: string };
-type ApiMessage = { id: string; conversationId: string; senderId: string; senderName: string; senderUsername: string; content: string; createdAt: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: ApiReplyPreview | string | null };
+type ApiMessage = { id: string; conversationId: string; senderId: string; senderName: string; senderUsername: string; avatarUrl?: string | null; content: string; createdAt: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: ApiReplyPreview | string | null };
 export type GeneralAccountSettings = { theme: 'discord-grey' | 'amoled-black' | 'light-mode' | 'gta-vi'; replyHighlight: string };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -25,7 +25,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const chatApi = {
   profile: () => request<{ profile: { id: string; auth_user_id: string; username: string; display_name: string; pronouns?: string | null; avatar_url: string | null; banner_url?: string | null; iiser_campus?: string | null; department?: string | null; batch_year?: string | null; bio?: string | null; status?: string | null } }>('/general/profile'),
   saveProfile: (profile: { username: string; displayName: string; pronouns?: string; avatarUrl?: string | null; bannerUrl?: string | null; campus?: string; department?: string; batchYear?: string; bio?: string; status?: string }) =>
-    request('/general/profile', { method: 'PUT', body: JSON.stringify(profile) }),
+    request<{ profile: { auth_user_id: string; username: string; display_name: string; pronouns?: string | null; avatar_url: string | null; banner_url?: string | null; iiser_campus?: string | null; department?: string | null; batch_year?: string | null; bio?: string | null; status?: string | null } }>('/general/profile', { method: 'PUT', body: JSON.stringify(profile) }),
   accountSettings: () => request<{ settings: GeneralAccountSettings }>('/general/settings'),
   saveAccountSettings: (settings: Partial<GeneralAccountSettings>) =>
     request<{ settings: GeneralAccountSettings }>('/general/settings', { method: 'PUT', body: JSON.stringify(settings) }),

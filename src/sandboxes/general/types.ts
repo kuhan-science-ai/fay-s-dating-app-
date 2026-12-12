@@ -38,6 +38,7 @@ export interface GeneralMessage {
   senderName: string;
   senderUsername: string;
   avatarUrl?: string | null;
+  senderAvatarUrl?: string | null;
   content: string;
   createdAt: string;
   replyToId?: string | null;
