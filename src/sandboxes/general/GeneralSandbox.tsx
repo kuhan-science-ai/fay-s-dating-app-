@@ -465,7 +465,7 @@ export const GeneralSandbox: React.FC = () => {
     }
     const dmIds = conversations
       .filter((c) => c.type === 'dm' && !c.id.startsWith('pending:') && !preloadedChatsRef.current.has(`dm:${c.id}`))
-      .slice(0, 15)
+      .slice(0, 5)
       .map((c) => c.id);
     dmIds.forEach((id) => {
       preloadedChatsRef.current.add(`dm:${id}`);
@@ -481,9 +481,9 @@ export const GeneralSandbox: React.FC = () => {
   useEffect(() => {
     if (!activeChat) return;
     let current = true;
-    if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) chatApi.messages(activeChat.id).then(({ messages }) => { if (current) setDmMessagesByConv((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current) setChatError(error.message); });
-    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] }))).catch((error) => setChatError(error.message));
-    if (activeChat.kind === 'global') chatApi.globalMessages().then(({ messages }) => { if (current) setGlobalMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
+    if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) chatApi.messages(activeChat.id).then(({ messages }) => { if (current) setDmMessagesByConv((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch(() => {});
+    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] }))).catch(() => {});
+    if (activeChat.kind === 'global') chatApi.globalMessages().then(({ messages }) => { if (current) setGlobalMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch(() => {});
     return () => { current = false; };
   }, [activeChat?.id, activeChat?.kind]);
 

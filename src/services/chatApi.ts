@@ -9,17 +9,30 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!supabase) throw new Error('Sign in to use chat.');
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) throw new Error('Your session expired. Sign in again.');
-  const response = await fetch(`${apiBase}/api/v1${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.access_token}`,
-      ...init.headers,
-    },
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `Chat request failed (${response.status})`);
-  return body as T;
+  const isGet = !init.method || init.method.toUpperCase() === 'GET';
+  const maxAttempts = isGet ? 3 : 1;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await fetch(`${apiBase}/api/v1${path}`, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+          ...init.headers,
+        },
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `Chat request failed (${response.status})`);
+      return body as T;
+    } catch (err) {
+      lastError = err;
+      const isNetworkError = err instanceof TypeError;
+      if (!isGet || !isNetworkError || attempt === maxAttempts - 1) throw err;
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 export const chatApi = {
