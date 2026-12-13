@@ -307,7 +307,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
           <div className="profile-avatar-row">
             <div className="profile-avatar-ring">
-              <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={64} />
+              <ProfileAvatar name={profile.displayName} user={{ avatar_url: profile.avatarUrl }} size={64} animate />
               <span className={`profile-status-dot ${profile.status}`} />
             </div>
             {mode === 'self' && (

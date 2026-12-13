@@ -156,7 +156,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     return json({ call: invite }, 201);
   }
 
-  if (path.startsWith('/calls/') && request.method === 'POST') {
+  if (path.startsWith('/calls/') && path !== '/calls/active' && request.method === 'POST') {
     const [, , callId, action] = path.split('/');
     if (!/^[0-9a-f-]{36}$/i.test(callId || '') || !['accept', 'decline', 'end'].includes(action || '')) throw new ChatError(404, 'Call action not found.');
     const call = await one<Record<string, any>>(env, 'general_calls', `id=eq.${encodeURIComponent(callId)}&select=*`);
@@ -249,7 +249,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     const ids = members.map((m) => m.conversation_id);
     if (!ids.length) return json({ conversations: [] });
     const conversations = await supabaseRequest<Array<Record<string, any>>>(env,
-      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url,banner_url))&order=created_at.desc`);
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url,banner_url))&order=created_at.desc&limit=1000`);
     const result = conversations.map((c) => {
       const people = (c.general_conversation_members || []).map((m: any) => m.general_profiles).filter(Boolean);
       const peer = people.find((p: Profile) => p.auth_user_id !== user.id) || me;
@@ -289,11 +289,12 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isConversationMember(env, conversationId, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview&order=created_at.desc&limit=30`);
-      rows.reverse();
+        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview&order=created_at.asc&limit=200`);
       const senderIds = [...new Set(rows.map((row) => row.sender_id).filter(Boolean))];
-      const profiles = senderIds.length ? await supabaseRequest<Array<Profile>>(env,
-        `general_profiles?id=in.(${senderIds.join(',')})&select=id,username,display_name,avatar_url`) : [];
+      const profiles = senderIds.length
+        ? await supabaseRequest<Array<Profile>>(env,
+          `general_profiles?id=in.(${senderIds.join(',')})&select=id,username,display_name,avatar_url`)
+        : [];
       const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
       return json({ messages: rows.map((row) => messageView({ ...row, profile: profilesById.get(row.sender_id) })) });
     }
@@ -384,13 +385,8 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isServerMember(env, channel.server_id, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-      `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview&order=created_at.desc&limit=30`);
-      rows.reverse();
-      const senderIds = [...new Set(rows.map((row) => row.sender_id).filter(Boolean))];
-      const profiles = senderIds.length ? await supabaseRequest<Array<Profile>>(env,
-        `general_profiles?id=in.(${senderIds.join(',')})&select=id,username,display_name,avatar_url`) : [];
-      const profilesById = new Map(profiles.map((profile) => [profile.id, profile]));
-      return json({ messages: rows.map((row) => messageView({ ...row, profile: profilesById.get(row.sender_id) })) });
+        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name,avatar_url)&order=created_at.asc&limit=200`);
+      return json({ messages: rows.map(messageView) });
     }
     if (request.method === 'POST') {
       const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
@@ -443,7 +439,38 @@ export class ChatHub {
     return new Response('Not found', { status: 404 });
   }
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
-    if (message === 'ping' || message === JSON.stringify({ event: 'ping' })) socket.send(JSON.stringify({ event: 'pong' }));
+    if (message === 'ping' || message === JSON.stringify({ event: 'ping' })) {
+      socket.send(JSON.stringify({ event: 'pong' }));
+      return;
+    }
+    if (typeof message !== 'string') return;
+    try {
+      const data = JSON.parse(message) as {
+        event?: string;
+        conversationId?: string;
+        targetUserId?: string;
+        username?: string;
+        displayName?: string;
+        isTyping?: boolean;
+      };
+      if (data.event === 'typing' && data.conversationId && data.targetUserId) {
+        const senderId = this.sockets.get(socket) || (socket.deserializeAttachment() as { userId?: string } | null)?.userId;
+        if (!senderId) return;
+        const payload = JSON.stringify({
+          event: 'typing',
+          conversationId: data.conversationId,
+          userId: senderId,
+          username: data.username,
+          displayName: data.displayName,
+          isTyping: Boolean(data.isTyping),
+        });
+        for (const [s, uid] of this.sockets) {
+          if (uid === data.targetUserId) {
+            try { s.send(payload); } catch { this.sockets.delete(s); }
+          }
+        }
+      }
+    } catch { /* ignore malformed ws messages */ }
   }
   webSocketClose(socket: WebSocket) { this.sockets.delete(socket); }
   webSocketError(socket: WebSocket) { this.sockets.delete(socket); }

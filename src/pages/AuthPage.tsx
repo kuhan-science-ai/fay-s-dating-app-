@@ -3,7 +3,9 @@ import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import type { User } from '@supabase/supabase-js';
-import { Lock, LogIn, Mail, Sparkles, UserPlus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Info } from 'lucide-react';
+import appIcon from '../assets/app-icon.png';
+import './AuthPage.css';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import type { GeneralUserProfile } from '../sandboxes/general/types';
 import { UsernameSetup, usernameSetupKey } from './UsernameSetup';
@@ -72,6 +74,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [pendingProfile, setPendingProfile] = useState<GeneralUserProfile | null>(null);
   const authCallbackHandled = useRef(false);
@@ -281,6 +285,32 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
     }
   };
 
+  const handleForgotPassword = async () => {
+    setError('');
+    setInfoMessage('');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('Enter your email address first to reset your password.');
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      setError('Supabase is not configured yet. Configure VITE_SUPABASE_URL and try again.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: Capacitor.isNativePlatform() ? AUTH_CALLBACK_URL : window.location.origin,
+      });
+      if (resetErr) throw resetErr;
+      setInfoMessage('Password reset email sent! Check your inbox.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not send password reset email.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   if (pendingProfile) {
     return (
       <UsernameSetup
@@ -295,90 +325,200 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthenticated }) => {
 
   return (
     <div className="auth-screen">
-      <div className="auth-card">
-        <div className="auth-logo">
-          <Sparkles size={24} />
-          <h1>SLIXER</h1>
+      <main className="phone-frame" aria-label="Slixer authentication">
+        <div className="phone-body">
+          <header className="auth-header">
+            <div className="app-emblem" aria-hidden="true">
+              <img src={appIcon} alt="Slixer" />
+            </div>
+            <h2 className="auth-title">
+              {mode === 'signin' ? 'Welcome back!' : 'Create an account'}
+            </h2>
+            <p className="auth-subtitle">
+              {mode === 'signin'
+                ? "We're so excited to see you again!"
+                : 'Join Slixer and start chatting.'}
+            </p>
+          </header>
+
+          {(error || infoMessage) && (
+            <div
+              className={`feedback-banner ${error ? 'is-error' : 'is-success'}`}
+              role="status"
+              aria-live="polite"
+            >
+              {error ? <AlertCircle size={16} /> : infoMessage.includes('sent') ? <CheckCircle2 size={16} /> : <Info size={16} />}
+              <span>{error || infoMessage}</span>
+            </div>
+          )}
+
+          <form className="auth-form" onSubmit={handleSubmit} noValidate>
+            <div className="field-group">
+              <label className="field-label" htmlFor="input-email">
+                <span>Email</span>
+                <span className="required-star" aria-hidden="true">*</span>
+              </label>
+              <div className="input-wrapper">
+                <input
+                  id="input-email"
+                  type="email"
+                  className="discord-input"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  disabled={loading}
+                  required
+                />
+              </div>
+            </div>
+
+            {mode === 'signup' && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="input-display-name">
+                  <span>Display Name</span>
+                  <span className="required-star" aria-hidden="true">*</span>
+                </label>
+                <div className="input-wrapper">
+                  <input
+                    id="input-display-name"
+                    type="text"
+                    className="discord-input"
+                    required
+                    minLength={2}
+                    maxLength={64}
+                    autoComplete="name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    disabled={loading}
+                  />
+                </div>
+              </div>
+            )}
+
+            {mode === 'signup' && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="input-username">
+                  <span>Username</span>
+                  <span className="required-star" aria-hidden="true">*</span>
+                </label>
+                <div className="input-wrapper">
+                  <input
+                    id="input-username"
+                    type="text"
+                    className="discord-input"
+                    required
+                    minLength={3}
+                    maxLength={24}
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                    placeholder="cool_user_99"
+                    disabled={loading}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="field-group">
+              <label className="field-label" htmlFor="input-password">
+                <span>Password</span>
+                <span className="required-star" aria-hidden="true">*</span>
+              </label>
+              <div className="input-wrapper">
+                <input
+                  id="input-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="discord-input has-toggle"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                  disabled={loading}
+                  required
+                />
+                <button
+                  type="button"
+                  className="eye-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  disabled={loading}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+
+            {mode === 'signin' && (
+              <div className="quick-links-row">
+                <button
+                  type="button"
+                  className="discord-link-btn"
+                  onClick={handleForgotPassword}
+                  disabled={loading}
+                >
+                  Forgot your password?
+                </button>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className={`cta-btn ${loading ? 'is-loading' : ''}`}
+              disabled={loading}
+            >
+              {loading && <span className="spinner" aria-hidden="true" />}
+              <span>
+                {loading
+                  ? 'Please wait...'
+                  : mode === 'signin'
+                    ? 'Log In'
+                    : 'Create Account'}
+              </span>
+            </button>
+          </form>
+
+          <div className="oauth-divider">
+            <span>Or continue with</span>
+          </div>
+
+          <div className="oauth-row">
+            <button
+              type="button"
+              className="oauth-btn"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#EA4335" d="M12 5c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.77 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.86 3c2.26-2.09 3.56-5.17 3.56-8.82z" />
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+                <path fill="#34A853" d="M12 23c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96L1.61 16.1C3.42 19.7 7.42 23 12 23z" />
+              </svg>
+              <span>Google</span>
+            </button>
+          </div>
+
+          <div className="mode-footer">
+            <span>{mode === 'signin' ? 'Need an account?' : 'Already have an account?'}</span>
+            <button
+              type="button"
+              className="discord-link-btn"
+              disabled={loading}
+              onClick={() => {
+                setMode(mode === 'signin' ? 'signup' : 'signin');
+                if (mode === 'signup') localStorage.removeItem(SIGNUP_DRAFT_KEY);
+                setError('');
+                setInfoMessage('');
+              }}
+            >
+              {mode === 'signin' ? 'Register' : 'Log In'}
+            </button>
+          </div>
         </div>
-        <p className="auth-subtitle">
-          {mode === 'signin' ? 'Welcome back! Sign in to continue.' : 'Create your SLIXER account.'}
-        </p>
-
-        <form className="auth-form" onSubmit={handleSubmit}>
-          {mode === 'signup' && (
-            <label className="auth-field">
-              <span>Display name</span>
-              <input
-                type="text"
-                required
-                minLength={2}
-                maxLength={64}
-                autoComplete="name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="How people will see you"
-              />
-            </label>
-          )}
-          {mode === 'signup' && (
-            <label className="auth-field">
-              <span>Username</span>
-              <div className="auth-input-wrap"><span className="auth-at-sign">@</span><input type="text" required minLength={3} maxLength={24} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value.replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, ''))} placeholder="your_username" /></div>
-              <small className="auth-field-hint">3–24 letters, numbers, or underscores. You choose it.</small>
-            </label>
-          )}
-          <label className="auth-field">
-            <span>Email</span>
-            <div className="auth-input-wrap">
-              <Mail size={16} />
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@slixer.app"
-                autoComplete="email"
-              />
-            </div>
-          </label>
-          <label className="auth-field">
-            <span>Password</span>
-            <div className="auth-input-wrap">
-              <Lock size={16} />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-              />
-            </div>
-          </label>
-
-          {error && <div className="auth-error">{error}</div>}
-
-          <button type="submit" className="auth-primary-btn" disabled={loading}>
-            {mode === 'signin' ? <LogIn size={16} /> : <UserPlus size={16} />}
-            <span>{loading ? 'Please wait...' : mode === 'signin' ? 'Sign In' : 'Create Account'}</span>
-          </button>
-        </form>
-
-        <button type="button" className="auth-google-btn" onClick={handleGoogleSignIn} disabled={loading}>
-          <span>Continue with Google</span>
-        </button>
-
-        <button
-          type="button"
-          className="auth-switch-btn"
-          onClick={() => {
-            setMode(mode === 'signin' ? 'signup' : 'signin');
-            if (mode === 'signup') localStorage.removeItem(SIGNUP_DRAFT_KEY);
-            setError('');
-          }}
-        >
-          {mode === 'signin' ? "Need an account? Register" : 'Already have an account? Sign In'}
-        </button>
-
-      </div>
+      </main>
     </div>
   );
 };

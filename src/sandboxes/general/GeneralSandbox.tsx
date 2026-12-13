@@ -1,4 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { loadMessageCache, saveMessageCache } from './messageCache';
+import dmLogo from '../../assets/dm-logo.png';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import {
   Bell,
@@ -24,6 +26,10 @@ import {
 } from 'lucide-react';
 import { ProfileAvatar } from '../../components/ProfileAvatar';
 import { MessageReplyPreview } from '../../components/MessageReplyPreview';
+import { EmojiPicker } from '../../components/EmojiPicker';
+import { EmojiAutocomplete } from '../../components/EmojiAutocomplete';
+import { EmojiText } from '../../components/EmojiText';
+import { replaceEmojiShortcodes, searchEmojis, type EmojiEntry } from '../../data/emojis';
 import { ProfileModal } from './ProfileModal';
 import { generalService } from './storage';
 import { chatApi } from '../../services/chatApi';
@@ -49,18 +55,6 @@ type ActiveChat =
 
 type GeneralServer = { id: string; name: string; memberCount: number; channels: Array<{ id: string; name: string; isPending?: boolean }>; isPending?: boolean };
 
-const chatCacheKey = (userId: string, kind: string, id = 'index') => `slixer-chat-cache-v2:${userId}:${kind}:${id}`;
-const readChatCache = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
-const writeChatCache = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional cache when storage is full. */ } };
-const historyRequests = new Map<string, Promise<GeneralMessage[]>>();
-const loadHistoryOnce = (key: string, load: () => Promise<GeneralMessage[]>) => {
-  const existing = historyRequests.get(key);
-  if (existing) return existing;
-  const request = load().finally(() => historyRequests.delete(key));
-  historyRequests.set(key, request);
-  return request;
-};
-
 const upsertMessage = (messages: GeneralMessage[], next: GeneralMessage) => [
   ...messages.filter((message) => message.id !== next.id && (!next.clientRequestId || message.clientRequestId !== next.clientRequestId)),
   { ...next, isPending: false },
@@ -77,18 +71,50 @@ const REPLY_HIGHLIGHT_OPTIONS = [
 
 export const GeneralSandbox: React.FC = () => {
   const initialUserId = localStorage.getItem('slixer_auth_active') || '';
+  const initialMsgCache = useMemo(() => loadMessageCache(initialUserId), [initialUserId]);
   const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
-  const [conversations, setConversations] = useState<GeneralConversation[]>(() => readChatCache(chatCacheKey(initialUserId, 'conversations'), generalService.getConversations()));
+  const [conversations, setConversations] = useState<GeneralConversation[]>(() => generalService.getConversations());
   const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
-  const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
-  const [globalMessages, setGlobalMessages] = useState<GeneralMessage[]>([]);
-  const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>(() => readChatCache(chatCacheKey(initialUserId, 'channel-messages'), {}));
+  const [dmMessagesByConv, setDmMessagesByConv] = useState<Record<string, GeneralMessage[]>>(() => initialMsgCache.dms);
+  const [globalMessages, setGlobalMessages] = useState<GeneralMessage[]>(() => initialMsgCache.global);
+  const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>(() => initialMsgCache.channels);
+  const dmMessages = activeChat?.kind === 'dm' ? (dmMessagesByConv[activeChat.id] ?? []) : [];
+  const preloadedChatsRef = useRef<Set<string>>(new Set());
   const [inputText, setInputText] = useState('');
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [emojiActiveIndex, setEmojiActiveIndex] = useState(0);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
+
+  const emojiQueryMatch = inputText.match(/(?:^|\s):([a-zA-Z0-9_+-]{1,32})$/);
+  const emojiQuery = emojiQueryMatch ? emojiQueryMatch[1] : '';
+  const emojiSuggestions = useMemo(
+    () => (emojiQuery ? searchEmojis(emojiQuery, 8) : []),
+    [emojiQuery]
+  );
+
+  const applyEmojiSuggestion = (entry: EmojiEntry) => {
+    setInputText((prev) =>
+      prev.replace(/(^|\s):([a-zA-Z0-9_+-]{1,32})$/, `$1${entry.emoji} `)
+    );
+    setEmojiActiveIndex(0);
+    composerInputRef.current?.focus();
+  };
+
+  const insertEmojiFromPicker = (entry: EmojiEntry) => {
+    setInputText((prev) => prev + entry.emoji);
+    setEmojiPickerOpen(false);
+    composerInputRef.current?.focus();
+  };
   const [replyTo, setReplyTo] = useState<ReplyPreviewData | null>(null);
   const [swipeState, setSwipeState] = useState<{ id: string; offset: number } | null>(null);
   const swipeOriginRef = useRef<{ id: string; x: number; y: number; triggered: boolean } | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [typingUsers, setTypingUsers] = useState<Record<string, { username: string; displayName: string; expiresAt: number }>>({});
+  const socketRef = useRef<WebSocket | null>(null);
+  const isTypingRef = useRef(false);
+  const typingStopTimerRef = useRef<number | null>(null);
+  const lastTypingSentRef = useRef<number>(0);
   const [activeCall, setActiveCall] = useState<GeneralCallSession | null>(null);
   const [incomingCall, setIncomingCall] = useState<CallInvite | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<CallInvite | null>(null);
@@ -101,9 +127,7 @@ export const GeneralSandbox: React.FC = () => {
   const [showAddFriendsModal, setShowAddFriendsModal] = useState(false);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
   const [friendSearchResults, setFriendSearchResults] = useState<GeneralUserProfile[]>([]);
-  const [servers, setServers] = useState<GeneralServer[]>(() => readChatCache(chatCacheKey(initialUserId, 'servers'), []));
-  const [dmMessageCache, setDmMessageCache] = useState<Record<string, GeneralMessage[]>>(() => readChatCache(chatCacheKey(initialUserId, 'dm-messages'), {}));
-  const [startupLoading, setStartupLoading] = useState(() => !localStorage.getItem(chatCacheKey(initialUserId, 'warmed')) && !localStorage.getItem(chatCacheKey(initialUserId, 'conversations')) && !localStorage.getItem(chatCacheKey(initialUserId, 'servers')));
+  const [servers, setServers] = useState<GeneralServer[]>([]);
   const [showCreateServer, setShowCreateServer] = useState(false);
   const [showServerDirectory, setShowServerDirectory] = useState(false);
   const [showServerActions, setShowServerActions] = useState(false);
@@ -156,7 +180,16 @@ export const GeneralSandbox: React.FC = () => {
       return changed ? next : list;
     };
     setGlobalMessages(patchMessages);
-    setDmMessages(patchMessages);
+    setDmMessagesByConv((old) => {
+      let anyChanged = false;
+      const next: Record<string, GeneralMessage[]> = {};
+      for (const [cid, list] of Object.entries(old)) {
+        const patched = patchMessages(list);
+        if (patched !== list) anyChanged = true;
+        next[cid] = patched;
+      }
+      return anyChanged ? next : old;
+    });
     setChannelMessages((old) => {
       let anyChanged = false;
       const next: Record<string, GeneralMessage[]> = {};
@@ -249,87 +282,19 @@ export const GeneralSandbox: React.FC = () => {
   }, [profileModal]);
 
   useEffect(() => {
-    let alive = true;
-    const warmedKey = chatCacheKey(initialUserId, 'warmed');
-    const mergeConversations = (rows: Array<Omit<GeneralConversation, 'type' | 'unreadCount'>>) => setConversations((old) => {
-      const normalized = rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 }));
-      const ids = new Set(normalized.map((item) => item.id));
-      const merged = [...normalized.map((item) => ({ ...old.find((entry) => entry.id === item.id), ...item })), ...old.filter((item) => !ids.has(item.id))];
+    chatApi.conversations().then(({ conversations: rows }) => setConversations((old) => {
+      const next = rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 }));
+      const serverIds = new Set(next.map((item) => item.id));
+      const oldById = new Map(old.map((item) => [item.id, item]));
+      // Keep locally known conversations if a server response is partial.
+      const merged = [...next.map((item) => ({ ...oldById.get(item.id), ...item })), ...old.filter((item) => !serverIds.has(item.id))];
       generalService.saveConversations(merged);
-      writeChatCache(chatCacheKey(initialUserId, 'conversations'), merged);
       return merged;
-    });
-    const loadIndexes = async () => {
-      try {
-        const [{ conversations: conversationRows }, { servers: serverRows }] = await Promise.all([chatApi.conversations(), chatApi.servers()]);
-        if (!alive) return;
-        mergeConversations(conversationRows);
-        setServers(serverRows);
-        writeChatCache(chatCacheKey(initialUserId, 'servers'), serverRows);
-        const jobs: Array<() => Promise<void>> = [];
-        conversationRows.forEach((conversation) => jobs.push(async () => {
-          try {
-            const messages = await loadHistoryOnce(`${initialUserId}:dm:${conversation.id}`, async () => (await chatApi.messages(conversation.id)).messages);
-            if (!alive) return;
-            setDmMessageCache((cache) => { const next = { ...cache, [conversation.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'dm-messages'), next); return next; });
-            const lastMessage = messages[messages.length - 1];
-            if (lastMessage) setConversations((items) => items.map((item) => item.id === conversation.id ? { ...item, lastMessage } : item));
-          } catch { /* Keep a slow DM from delaying other chats. */ }
-        }));
-        serverRows.forEach((server) => server.channels.forEach((channel) => jobs.push(async () => {
-          try {
-            const messages = await loadHistoryOnce(`${initialUserId}:channel:${channel.id}`, async () => (await chatApi.channelMessages(channel.id)).messages);
-            if (!alive) return;
-            setChannelMessages((cache) => { const next = { ...cache, [channel.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'channel-messages'), next); return next; });
-          } catch { /* Keep a slow channel from delaying other chats. */ }
-        })));
-        try { localStorage.setItem(warmedKey, 'true'); } catch { /* Optional cache marker. */ }
-        setStartupLoading(false);
-        for (let index = 0; index < jobs.length; index += 3) await Promise.all(jobs.slice(index, index + 3).map((job) => job()));
-      } catch (error) {
-        if (alive) setChatError(error instanceof Error ? error.message : 'Could not load messages and servers.');
-      } finally { if (alive) setStartupLoading(false); }
-    };
-    if (localStorage.getItem(warmedKey) === 'true') {
-      setStartupLoading(false);
-      void Promise.all([chatApi.conversations(), chatApi.servers()]).then(([conversationResult, serverResult]) => {
-        if (!alive) return;
-        mergeConversations(conversationResult.conversations);
-        setServers(serverResult.servers);
-        writeChatCache(chatCacheKey(initialUserId, 'servers'), serverResult.servers);
-        const refreshJobs: Array<() => Promise<void>> = [];
-        conversationResult.conversations.forEach((conversation) => refreshJobs.push(async () => {
-          try {
-            const messages = await loadHistoryOnce(`${initialUserId}:dm:${conversation.id}`, async () => (await chatApi.messages(conversation.id)).messages);
-            if (alive) {
-              setDmMessageCache((cache) => ({ ...cache, [conversation.id]: messages }));
-              const lastMessage = messages[messages.length - 1];
-              if (lastMessage) setConversations((items) => items.map((item) => item.id === conversation.id ? { ...item, lastMessage } : item));
-            }
-          } catch { /* Existing cached history remains available offline. */ }
-        }));
-        serverResult.servers.forEach((server) => server.channels.forEach((channel) => refreshJobs.push(async () => {
-          try {
-            const messages = await loadHistoryOnce(`${initialUserId}:channel:${channel.id}`, async () => (await chatApi.channelMessages(channel.id)).messages);
-            if (alive) setChannelMessages((cache) => ({ ...cache, [channel.id]: messages }));
-          } catch { /* Existing cached history remains available offline. */ }
-        })));
-        void (async () => {
-          for (let index = 0; index < refreshJobs.length; index += 3) await Promise.all(refreshJobs.slice(index, index + 3).map((job) => job()));
-        })();
-      }).catch(() => undefined);
-    } else void loadIndexes();
-    return () => { alive = false; };
-  }, [initialUserId]);
-  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'conversations'), conversations); generalService.saveConversations(conversations); }, [conversations, initialUserId]);
-  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'servers'), servers); }, [servers, initialUserId]);
-  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'dm-messages'), dmMessageCache); }, [dmMessageCache, initialUserId]);
-  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'channel-messages'), channelMessages); }, [channelMessages, initialUserId]);
-  useEffect(() => {
-    if (activeChat?.kind === 'dm' && !activeChat.id.startsWith('pending:') && dmMessages.length) setDmMessageCache((all) => ({ ...all, [activeChat.id]: dmMessages }));
-  }, [dmMessages, activeChat?.id, activeChat?.kind]);
-
-  useEffect(() => {
+    })).catch((error) => setChatError(error.message));
+    chatApi.servers().then(({ servers: rows }) => setServers((old) => {
+      const ids = new Set(rows.map((server) => server.id));
+      return [...rows, ...old.filter((server) => !ids.has(server.id))];
+    })).catch((error) => setChatError(error.message));
     let socket: WebSocket | null = null;
     let retryTimer: number | undefined;
     let disposed = false;
@@ -338,6 +303,7 @@ export const GeneralSandbox: React.FC = () => {
         const socketUrl = await chatApi.socketUrl();
         if (disposed) return;
         socket = new WebSocket(socketUrl);
+        socketRef.current = socket;
         socket.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
@@ -379,14 +345,46 @@ export const GeneralSandbox: React.FC = () => {
             }
             if (data.event === 'message.new' && data.message) {
               const msg = { ...data.message, clientRequestId: data.clientRequestId || data.message.clientRequestId } as GeneralMessage;
-              if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => upsertMessage(old, msg));
-              if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: upsertMessage(old[activeChat.id] || [], msg) }));
-              if (msg.conversationId !== 'global') {
-                setDmMessageCache((all) => all[msg.conversationId] ? { ...all, [msg.conversationId]: upsertMessage(all[msg.conversationId], msg) } : all);
-                setChannelMessages((all) => all[msg.conversationId] ? { ...all, [msg.conversationId]: upsertMessage(all[msg.conversationId], msg) } : all);
+              if (msg.conversationId === 'global') {
+                setGlobalMessages((old) => upsertMessage(old, msg));
+              } else {
+                const isChannel = servers.some((s) => s.channels.some((c) => c.id === msg.conversationId));
+                if (isChannel) {
+                  setChannelMessages((old) => ({ ...old, [msg.conversationId]: upsertMessage(old[msg.conversationId] || [], msg) }));
+                } else {
+                  setDmMessagesByConv((old) => ({ ...old, [msg.conversationId]: upsertMessage(old[msg.conversationId] || [], msg) }));
+                }
               }
-              if (activeChat?.kind === 'global' && msg.conversationId === 'global') setGlobalMessages((old) => upsertMessage(old, msg));
               if (msg.conversationId !== 'global') setConversations((old) => old.map((item) => item.id === msg.conversationId ? { ...item, lastMessage: msg } : item));
+              if (msg.senderId) {
+                setTypingUsers((old) => {
+                  const key = `${msg.conversationId}:${msg.senderId}`;
+                  if (!(key in old)) return old;
+                  const next = { ...old };
+                  delete next[key];
+                  return next;
+                });
+              }
+            }
+            if (data.event === 'typing' && data.conversationId && data.userId && data.userId !== profile.generalId) {
+              const key = `${data.conversationId}:${data.userId}`;
+              if (data.isTyping) {
+                setTypingUsers((old) => ({
+                  ...old,
+                  [key]: {
+                    username: (data.username || data.displayName || 'user') as string,
+                    displayName: (data.displayName || data.username || 'user') as string,
+                    expiresAt: Date.now() + 4500,
+                  },
+                }));
+              } else {
+                setTypingUsers((old) => {
+                  if (!(key in old)) return old;
+                  const next = { ...old };
+                  delete next[key];
+                  return next;
+                });
+              }
             }
             if (data.event === 'call.invitation' && data.call && data.call.callerId !== initialUserId) setIncomingCall(data.call as CallInvite);
             if (data.event === 'call.updated' && data.call) {
@@ -401,26 +399,90 @@ export const GeneralSandbox: React.FC = () => {
             }
           } catch { /* ignore malformed events */ }
         };
-        socket.onclose = () => { if (!disposed) retryTimer = window.setTimeout(connect, 2000); };
+        socket.onclose = () => { if (socketRef.current === socket) socketRef.current = null; if (!disposed) retryTimer = window.setTimeout(connect, 2000); };
       } catch { if (!disposed) retryTimer = window.setTimeout(connect, 3000); }
     };
     void connect();
-    return () => { disposed = true; if (retryTimer) window.clearTimeout(retryTimer); socket?.close(); };
+    return () => { disposed = true; if (retryTimer) window.clearTimeout(retryTimer); if (socketRef.current === socket) socketRef.current = null; socket?.close(); };
   }, [activeChat?.id, activeChat?.kind, profile.generalId, initialUserId, incomingCall?.id, outgoingCall?.id]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTypingUsers((old) => {
+        let changed = false;
+        const next: typeof old = {};
+        for (const [k, v] of Object.entries(old)) {
+          if (v.expiresAt > now) next[k] = v;
+          else changed = true;
+        }
+        return changed ? next : old;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const sendTyping = (isTyping: boolean) => {
+    if (activeChat?.kind !== 'dm' || activeChat.id.startsWith('pending:')) return;
+    const conv = conversations.find((c) => c.id === activeChat.id);
+    const targetUserId = conv?.memberIds.find((id) => id !== profile.generalId);
+    if (!targetUserId || socketRef.current?.readyState !== WebSocket.OPEN) return;
+    socketRef.current.send(JSON.stringify({
+      event: 'typing',
+      conversationId: activeChat.id,
+      targetUserId,
+      username: profile.username,
+      displayName: profile.displayName,
+      isTyping,
+    }));
+  };
+
+  useEffect(() => {
+    return () => {
+      if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+      if (isTypingRef.current) {
+        isTypingRef.current = false;
+        sendTyping(false);
+      }
+    };
+  }, [activeChat?.id]);
+
+  useEffect(() => {
+    const cacheUserId = profile.generalId || initialUserId;
+    if (!cacheUserId) return;
+    saveMessageCache(cacheUserId, { dms: dmMessagesByConv, channels: channelMessages, global: globalMessages });
+  }, [dmMessagesByConv, channelMessages, globalMessages, profile.generalId, initialUserId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!preloadedChatsRef.current.has('global')) {
+      preloadedChatsRef.current.add('global');
+      chatApi.globalMessages()
+        .then(({ messages }) => {
+          if (!cancelled) setGlobalMessages((old) => [...messages, ...old.filter((m) => m.isPending)]);
+        })
+        .catch(() => {});
+    }
+    const dmIds = conversations
+      .filter((c) => c.type === 'dm' && !c.id.startsWith('pending:') && !preloadedChatsRef.current.has(`dm:${c.id}`))
+      .slice(0, 15)
+      .map((c) => c.id);
+    dmIds.forEach((id) => {
+      preloadedChatsRef.current.add(`dm:${id}`);
+      chatApi.messages(id)
+        .then(({ messages }) => {
+          if (!cancelled) setDmMessagesByConv((old) => ({ ...old, [id]: [...messages, ...(old[id] || []).filter((m) => m.isPending)] }));
+        })
+        .catch(() => {});
+    });
+    return () => { cancelled = true; };
+  }, [conversations]);
 
   useEffect(() => {
     if (!activeChat) return;
     let current = true;
-    if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) {
-      const cached = dmMessageCache[activeChat.id] || generalService.getMessages(activeChat.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[activeChat.id] || [];
-      setDmMessages(cached);
-      if (!cached.length) loadHistoryOnce(`${initialUserId}:dm:${activeChat.id}`, async () => (await chatApi.messages(activeChat.id)).messages).then((messages) => { if (current) { setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); setDmMessageCache((all) => ({ ...all, [activeChat.id]: messages })); } }).catch((error) => { if (current) setChatError(error.message); });
-    }
-    if (activeChat.kind === 'channel') {
-      const cached = channelMessages[activeChat.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[activeChat.id] || [];
-      if (!channelMessages[activeChat.id]) setChannelMessages((all) => ({ ...all, [activeChat.id]: cached }));
-      if (!cached.length) loadHistoryOnce(`${initialUserId}:channel:${activeChat.id}`, async () => (await chatApi.channelMessages(activeChat.id)).messages).then((messages) => { if (current) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current) setChatError(error.message); });
-    }
+    if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) chatApi.messages(activeChat.id).then(({ messages }) => { if (current) setDmMessagesByConv((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current) setChatError(error.message); });
+    if (activeChat.kind === 'channel') chatApi.channelMessages(activeChat.id).then(({ messages }) => setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] }))).catch((error) => setChatError(error.message));
     if (activeChat.kind === 'global') chatApi.globalMessages().then(({ messages }) => { if (current) setGlobalMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
     return () => { current = false; };
   }, [activeChat?.id, activeChat?.kind]);
@@ -464,7 +526,6 @@ export const GeneralSandbox: React.FC = () => {
     const pendingId = `pending:${user.generalId}:${Date.now()}`;
     const optimistic: GeneralConversation = { id: pendingId, type: 'dm', title: user.displayName, subtitle: `@${user.username}`, avatarUrl: user.avatarUrl, memberIds: [profile.generalId, user.generalId], unreadCount: 0, lastMessage: null };
     setConversations((old) => [optimistic, ...old.filter((item) => !item.memberIds.includes(user.generalId))]);
-    setDmMessages([]);
     setActiveChat({ kind: 'dm', id: pendingId, title: user.displayName });
     setShowAddFriendsModal(false);
     setChatError('');
@@ -516,17 +577,19 @@ export const GeneralSandbox: React.FC = () => {
     };
     const currentReply = replyTo;
     if (activeChat.kind === 'dm') {
-      setDmMessages((old) => [...old, optimistic]);
+      setDmMessagesByConv((old) => ({ ...old, [activeChat.id]: [...(old[activeChat.id] || []), optimistic] }));
       setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: optimistic } : item));
     } else {
       setChannelMessages((old) => ({ ...old, [activeChat.id]: [...(old[activeChat.id] || []), optimistic] }));
     }
+    if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+    if (isTypingRef.current) { isTypingRef.current = false; sendTyping(false); }
     setInputText(''); setReplyTo(null); setChatError('');
     try {
       if (activeChat.kind === 'dm') {
         const { message } = await chatApi.sendMessage(activeChat.id, trimmed, clientRequestId, currentReply?.id ?? null, currentReply ?? null);
         const merged = { ...message, clientRequestId, replyToId: message.replyToId ?? currentReply?.id ?? null, replyPreview: message.replyPreview ?? currentReply ?? null };
-        setDmMessages((prev) => upsertMessage(prev, merged));
+        setDmMessagesByConv((prev) => ({ ...prev, [activeChat.id]: upsertMessage(prev[activeChat.id] ?? [], merged) }));
         setConversations((old) => old.map((item) => item.id === activeChat.id ? { ...item, lastMessage: merged } : item));
       } else if (activeChat.kind === 'channel') {
         const { message } = await chatApi.sendChannelMessage(activeChat.id, trimmed, clientRequestId, currentReply?.id ?? null, currentReply ?? null);
@@ -534,7 +597,7 @@ export const GeneralSandbox: React.FC = () => {
         setChannelMessages((prev) => ({ ...prev, [activeChat.id]: upsertMessage(prev[activeChat.id] ?? [], merged) }));
       }
     } catch (error) {
-      if (activeChat.kind === 'dm') setDmMessages((old) => old.filter((message) => message.clientRequestId !== clientRequestId));
+      if (activeChat.kind === 'dm') setDmMessagesByConv((old) => ({ ...old, [activeChat.id]: (old[activeChat.id] || []).filter((message) => message.clientRequestId !== clientRequestId) }));
       else if (activeChat.kind === 'channel') setChannelMessages((old) => ({ ...old, [activeChat.id]: (old[activeChat.id] || []).filter((message) => message.clientRequestId !== clientRequestId) }));
       setInputText((current) => current || trimmed);
       setChatError(error instanceof Error ? error.message : 'Message could not be sent.');
@@ -619,8 +682,6 @@ export const GeneralSandbox: React.FC = () => {
     return <div className="call-invite-backdrop"><section className="call-invite-card"><button className="call-invite-dismiss" aria-label="Dismiss" onClick={() => { setIncomingCall(null); setOutgoingCall(null); }}><X /></button><ProfileAvatar name={invite.callerName || invite.callerUsername || 'Caller'} user={{ display_name: invite.callerName, username: invite.callerUsername, avatar_url: invite.callerAvatarUrl }} size={96} /><span>{outgoingCall ? 'Calling…' : 'Incoming'} {invite.mode} call</span><h2>{invite.callerName || invite.callerUsername || 'Slixer user'}</h2>{callError && <p role="alert">{callError}</p>}{incomingCall ? <div className="call-invite-actions"><button className="decline" onClick={() => void chatApi.updateCall(invite.id, 'decline').then(() => setIncomingCall(null)).catch((error) => setCallError(error.message))}><PhoneOff />Decline</button><button className="accept" onClick={() => void chatApi.updateCall(invite.id, 'accept').then(({ call }) => { setActiveCall({ id: call.id, conversationId: call.conversationId, title: invite.callerName || 'Call', mode: call.mode, participants: [invite.callerName || 'Caller'], startedAt: new Date().toLocaleTimeString(), isMuted: false, isCameraOn: call.mode === 'video' }); setIncomingCall(null); }).catch((error) => setCallError(error.message))}><Phone />Accept</button></div> : <button className="decline" onClick={() => void chatApi.updateCall(invite.id, 'end').finally(() => setOutgoingCall(null))}><PhoneOff />Cancel call</button>}</section></div>;
   }
 
-  if (startupLoading) return <div className="auth-screen"><p className="auth-subtitle">Loading your messages and servers…</p></div>;
-
   // Shared Chat View for DMs, Global Chat, and Server Channels
   if (activeChat) {
     const renderedMessages =
@@ -652,7 +713,7 @@ export const GeneralSandbox: React.FC = () => {
             id: m.id,
             sender: m.senderName,
             username: m.senderUsername,
-            avatarUrl: m.avatarUrl,
+            avatarUrl: m.avatarUrl ?? m.senderAvatarUrl,
             time: new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             text: m.content,
             replyToId: m.replyToId,
@@ -663,7 +724,7 @@ export const GeneralSandbox: React.FC = () => {
     return (
       <div className="slixer-general-shell is-conversation-open" style={{ '--reply-highlight': replyHighlight } as React.CSSProperties}>
         <aside className="slixer-server-rail slixer-desktop-chat-rail" aria-label="Servers">
-          <button type="button" className={`slixer-rail-btn ${navMode === 'dms' ? 'active' : ''}`} aria-label="Direct Messages" onClick={() => { setNavMode('dms'); setActiveChat(null); }}>●</button>
+          <button type="button" className={`slixer-rail-btn ${navMode === 'dms' ? 'active' : ''}`} aria-label="Direct Messages" onClick={() => { setNavMode('dms'); setActiveChat(null); }}><img src={dmLogo} alt="" className="slixer-rail-logo" /></button>
           {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
           <div className="slixer-rail-spacer" />
         </aside>
@@ -671,13 +732,13 @@ export const GeneralSandbox: React.FC = () => {
           <header className="slixer-panel-header"><h1>{navMode === 'dms' ? 'Messages' : currentServer?.name ?? 'Server'}</h1></header>
           <div className="slixer-nav-content">
             {navMode === 'dms' ? sortedConversations.map((conv) => (
-              <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => { setDmMessages(dmMessageCache[conv.id] || generalService.getMessages(conv.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[conv.id] || []); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}>
+              <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}>
                 <ProfileAvatar name={conv.title} user={{ avatar_url: conv.avatarUrl }} size={32} />
                 <div className="slixer-row-copy"><strong>{conv.title}</strong><span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span></div>
                 <span className="slixer-row-time">{conv.lastMessage ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span>
               </button>
             )) : currentServer?.channels.map((channel) => (
-              <button key={channel.id} type="button" className="slixer-nav-row" onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}><Hash size={18} /><div className="slixer-row-copy"><strong>{channel.name}</strong></div></button>
+              <button key={channel.id} type="button" className="slixer-nav-row" onClick={() => setActiveChat({ kind: 'channel', id: channel.id, title: channel.name })}><Hash size={18} /><div className="slixer-row-copy"><strong>{channel.name}</strong></div></button>
             ))}
           </div>
           <footer className="slixer-user-bar">
@@ -742,7 +803,7 @@ export const GeneralSandbox: React.FC = () => {
           <div className="slixer-message-list">
             {renderedMessages.map((m, index) => {
               const previousMessage = renderedMessages[index - 1];
-              const isGrouped = Boolean(previousMessage && previousMessage.sender === m.sender && !m.replyToId && !m.reply && !m.pending);
+              const isGrouped = Boolean(previousMessage && previousMessage.sender === m.sender && !m.replyToId && !m.reply);
               const swipeOffset = swipeState?.id === m.id ? swipeState.offset : 0;
               const replyObj = m.reply && typeof m.reply === 'object' ? m.reply : null;
               const originalMessage = m.replyToId ? renderedMessages.find((message) => message.id === m.replyToId) : undefined;
@@ -809,7 +870,7 @@ export const GeneralSandbox: React.FC = () => {
                     )}
                     {!isGrouped && <div className="slixer-message-heading">
                       <strong>{m.sender}</strong>
-                      <time>{m.pending ? 'Sending…' : m.time}</time>
+                      <time>{m.time}</time>
                       <button
                         type="button"
                         className="slixer-message-reply-action"
@@ -821,13 +882,31 @@ export const GeneralSandbox: React.FC = () => {
                         <CornerUpLeft size={15} />
                       </button>
                     </div>}
-                    <div className="slixer-message-text">{m.text}</div>
+                    <div className="slixer-message-text"><EmojiText text={m.text} /></div>
                   </div>
                 </article>
               );
             })}
             <div ref={endRef} />
           </div>
+
+          {(() => {
+            if (activeChat.kind !== 'dm') return null;
+            const prefix = `${activeChat.id}:`;
+            const activeTypers = Object.entries(typingUsers)
+              .filter(([k, v]) => k.startsWith(prefix) && v.expiresAt > Date.now())
+              .map(([, v]) => v);
+            if (!activeTypers.length) return null;
+            const first = activeTypers[0];
+            return (
+              <div className="slixer-typing-indicator" aria-live="polite">
+                <span className="slixer-typing-dots" aria-hidden="true">
+                  <span /><span /><span />
+                </span>
+                <span><strong>@{first.username}</strong> is typing</span>
+              </div>
+            );
+          })()}
 
           {replyTo && (
             <div className="mobile-reply-bar">
@@ -841,12 +920,64 @@ export const GeneralSandbox: React.FC = () => {
             </div>
           )}
 
-          <div className="slixer-composer-wrap">
+          <div className="slixer-composer-wrap" style={{ position: 'relative' }}>
+            <EmojiAutocomplete
+              suggestions={emojiSuggestions}
+              activeIndex={emojiActiveIndex}
+              onSelect={applyEmojiSuggestion}
+              onHoverIndex={setEmojiActiveIndex}
+            />
+            <EmojiPicker
+              open={emojiPickerOpen}
+              onClose={() => setEmojiPickerOpen(false)}
+              onSelect={insertEmojiFromPicker}
+            />
             <form className="slixer-composer" onSubmit={handleSend}>
               <button type="button" aria-label="Attach"><Plus size={20} /></button>
               <input
+                ref={composerInputRef}
                 value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
+                onChange={(e) => {
+                  const val = replaceEmojiShortcodes(e.target.value);
+                  setInputText(val);
+                  setEmojiActiveIndex(0);
+                  if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) {
+                    if (val.trim().length > 0) {
+                      const now = Date.now();
+                      if (!isTypingRef.current || now - lastTypingSentRef.current > 2500) {
+                        isTypingRef.current = true;
+                        lastTypingSentRef.current = now;
+                        sendTyping(true);
+                      }
+                      if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+                      typingStopTimerRef.current = window.setTimeout(() => {
+                        isTypingRef.current = false;
+                        sendTyping(false);
+                      }, 1800);
+                    } else if (isTypingRef.current) {
+                      if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
+                      isTypingRef.current = false;
+                      sendTyping(false);
+                    }
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (emojiSuggestions.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setEmojiActiveIndex((idx) => (idx + 1) % emojiSuggestions.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setEmojiActiveIndex((idx) => (idx - 1 + emojiSuggestions.length) % emojiSuggestions.length);
+                  } else if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const picked = emojiSuggestions[emojiActiveIndex] ?? emojiSuggestions[0];
+                    if (picked) applyEmojiSuggestion(picked);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setInputText((prev) => prev.replace(/:([a-zA-Z0-9_+-]{1,32})$/, ''));
+                  }
+                }}
                 disabled={activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')}
                 placeholder={
                   activeChat.kind === 'dm' && activeChat.id.startsWith('pending:')
@@ -858,7 +989,14 @@ export const GeneralSandbox: React.FC = () => {
                 autoComplete="off"
               />
               <button type="button" aria-label="Gift"><Gift size={20} /></button>
-              <button type="button" aria-label="Emoji"><Smile size={20} /></button>
+              <button
+                type="button"
+                aria-label="Emoji"
+                aria-expanded={emojiPickerOpen}
+                onClick={() => setEmojiPickerOpen((open) => !open)}
+              >
+                <Smile size={20} />
+              </button>
               <button type="submit" aria-label="Send" disabled={busy || (activeChat.kind === 'dm' && activeChat.id.startsWith('pending:'))}><Send size={20} /></button>
             </form>
           </div>
@@ -897,7 +1035,7 @@ export const GeneralSandbox: React.FC = () => {
           onClick={() => setNavMode('dms')}
           aria-label="Direct Messages"
         >
-          ●
+          <img src={dmLogo} alt="" className="slixer-rail-logo" />
         </button>
         {servers.map((server) => <button key={server.id} type="button" className={`slixer-rail-btn ${navMode === server.id ? 'active' : ''} ${server.isPending ? 'is-pending' : ''}`} title={server.name} aria-label={server.name} onClick={() => { setNavMode(server.id); setActiveChat(null); }}>{server.name.slice(0, 2).toUpperCase()}</button>)}
         <button type="button" className="slixer-rail-btn add-srv" aria-label="Create or join a server" title="Create or join a server" onClick={() => setShowServerActions(true)}><Plus size={23} /></button>
@@ -960,7 +1098,7 @@ export const GeneralSandbox: React.FC = () => {
                     <button
                       type="button"
                       style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
-                      onClick={() => { setDmMessages(dmMessageCache[conv.id] || generalService.getMessages(conv.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[conv.id] || []); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
+                      onClick={() => setActiveChat({ kind: 'dm', id: conv.id, title: conv.title })}
                     >
                       <ProfileAvatar name={conv.title} size={34} />
                       <div className="slixer-row-copy">
@@ -987,7 +1125,7 @@ export const GeneralSandbox: React.FC = () => {
                     type="button"
                     className="slixer-nav-row"
                     disabled={channel.isPending}
-                    onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}
+                    onClick={() => setActiveChat({ kind: 'channel', id: channel.id, title: channel.name })}
                   >
                     <Hash size={20} />
                     <div className="slixer-row-copy">

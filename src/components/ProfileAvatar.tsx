@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 export interface AvatarUser {
   display_name?: string | null;
@@ -13,9 +13,23 @@ export const ProfileAvatar: React.FC<{
   className?: string;
   label?: string;
   size?: number;
-}> = ({ user, name, className = 'nexus-avatar', label, size = 36 }) => {
+  /** Animate profile GIFs only in the opened profile card. */
+  animate?: boolean;
+}> = ({ user, name, className = 'nexus-avatar', label, size = 36, animate = false }) => {
   const display = name || label || user?.display_name || user?.username || '?';
   const initial = display.trim().charAt(0).toUpperCase() || '?';
+  const [staticAvatarUrl, setStaticAvatarUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStaticAvatarUrl(null);
+    if (!animate && user?.avatar_url && isGifUrl(user.avatar_url)) {
+      void makeGifPoster(user.avatar_url).then((poster) => {
+        if (!cancelled) setStaticAvatarUrl(poster);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [animate, user?.avatar_url]);
 
   return (
     <div
@@ -36,10 +50,39 @@ export const ProfileAvatar: React.FC<{
       aria-label={display}
     >
       {user?.avatar_url ? (
-        <img src={user.avatar_url} alt={display} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img
+          src={!animate && isGifUrl(user.avatar_url) ? staticAvatarUrl || undefined : user.avatar_url}
+          alt={display}
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          loading="lazy"
+        />
       ) : (
         initial
       )}
     </div>
   );
 };
+
+function isGifUrl(url: string): boolean {
+  return /^data:image\/gif(?:;|,)/i.test(url) || /\.gif(?:[?#]|$)/i.test(url);
+}
+
+async function makeGifPoster(url: string): Promise<string | null> {
+  try {
+    const image = new Image();
+    image.src = url;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('Could not load GIF avatar'));
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.drawImage(image, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
