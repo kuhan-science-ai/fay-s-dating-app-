@@ -249,7 +249,7 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     const ids = members.map((m) => m.conversation_id);
     if (!ids.length) return json({ conversations: [] });
     const conversations = await supabaseRequest<Array<Record<string, any>>>(env,
-      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name))&order=created_at.desc`);
+      `general_conversations?id=in.(${ids.join(',')})&type=eq.dm&select=id,type,title,created_at,general_conversation_members(profile_id,general_profiles(id,auth_user_id,username,display_name,avatar_url)),general_messages(id,conversation_id,sender_id,content,created_at,general_profiles(username,display_name))&general_messages.order=created_at.desc&general_messages.limit=1&order=created_at.desc`);
     const result = conversations.map((c) => {
       const people = (c.general_conversation_members || []).map((m: any) => m.general_profiles).filter(Boolean);
       const peer = people.find((p: Profile) => p.auth_user_id !== user.id) || me;
@@ -290,8 +290,8 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isConversationMember(env, conversationId, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
-      return json({ messages: rows.map(messageView) });
+        `general_messages?conversation_id=eq.${conversationId}&select=id,conversation_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.desc&limit=100`);
+      return json({ messages: rows.reverse().map(messageView) });
     }
     if (request.method === 'POST') {
       const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
@@ -380,8 +380,8 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
     await isServerMember(env, channel.server_id, me.id);
     if (request.method === 'GET') {
       const rows = await supabaseRequest<Array<Record<string, any>>>(env,
-        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.asc&limit=200`);
-      return json({ messages: rows.map(messageView) });
+        `general_server_messages?channel_id=eq.${channelId}&select=id,channel_id,sender_id,content,created_at,reply_to_id,reply_preview,profile:general_profiles(username,display_name)&order=created_at.desc&limit=100`);
+      return json({ messages: rows.reverse().map(messageView) });
     }
     if (request.method === 'POST') {
       const body = await request.json() as { content?: string; clientRequestId?: string; replyToId?: string | null; replyPreview?: Record<string, any> | null };
