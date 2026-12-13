@@ -2,9 +2,9 @@
 
 ## 2026-12-13 — Chat startup and history loading
 
-- Added session-scoped DM, server, and message caching so chat lists are ready on app entry and previously opened chats show immediately.
-- Warmed recent DM and channel history after loading chat indexes, and bounded history requests to the latest 100 messages in chronological display order to reduce database timeouts.
-- Kept the startup loading screen focused on loading the DM and server indexes; individual histories continue warming in the background.
+- Added session scoped DM, server, and message caching so chat lists appear on app entry and previously loaded chats open immediately.
+- Removed the heavy embedded message join from the DM index and fetch recent messages without the per row profile join that was timing out.
+- Kept the entry loading screen focused on DM and server indexes while channel and DM histories warm in the background.
 
 ## 2026-12-10 — Calling foundation
 

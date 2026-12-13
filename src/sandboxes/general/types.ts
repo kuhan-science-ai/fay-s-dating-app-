@@ -1,5 +1,7 @@
 export interface GeneralUserProfile {
   generalId: string;
+  profileId?: string;
+  authUserId?: string;
   username: string;
   displayName: string;
   pronouns?: string;
@@ -38,6 +40,7 @@ export interface GeneralMessage {
   senderName: string;
   senderUsername: string;
   avatarUrl?: string | null;
+  senderAvatarUrl?: string | null;
   content: string;
   createdAt: string;
   replyToId?: string | null;
@@ -54,6 +57,7 @@ export interface GeneralConversation {
   title: string;
   subtitle?: string;
   avatarUrl?: string | null;
+  bannerUrl?: string | null;
   memberIds: string[];
   unreadCount: number;
   lastMessage?: GeneralMessage | null;
