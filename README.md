@@ -22,6 +22,12 @@ The General messenger uses a shared Discord-inspired mobile theme for direct mes
 
 The SPL sandbox remains a separate experience with its own theme and anonymous identity model.
 
+## Messenger loading and cache
+
+`src/sandboxes/general/GeneralSandbox.tsx` coordinates the General messenger's initial DM/server index load and bounded background history warmup (three histories at a time). Conversation lists, server/channel metadata and each conversation's latest 30 messages are cached under a key scoped to the active user in WebView `localStorage`, so they can render immediately after the app or WebView restarts. A shared in-flight request map prevents a preload and a tap from fetching the same history simultaneously. Cache hits render immediately; index refresh and history reconciliation run in the background. Existing WebSocket `message.new` events update visible messages, previews and loaded history caches.
+
+The Worker validates membership before every history read. DM and server history queries fetch 30 newest rows using the existing `(conversation_id, created_at DESC)` and `(channel_id, created_at DESC)` indexes, then batch-fetch the distinct sender profiles instead of joining profiles per message. Older-history pagination, scroll restoration and edit/delete/reaction events are not implemented in the current API and should not be considered complete. Cache entries are user-keyed; logout/account changes therefore cannot read another user's cache. Storage quota errors leave network loading available but may prevent cache writes.
+
 ## Authentication & Mock Data
 
 Sign-in and registration are intentionally deferred. Mock data is used for both sandboxes, with clean integration points in `src/services/authBridge.ts` (`AuthIntegrationBridge`).

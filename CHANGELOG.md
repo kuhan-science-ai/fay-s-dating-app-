@@ -3,8 +3,8 @@
 ## 2026-12-13 — Chat startup and history loading
 
 - Added persistent, user scoped DM, server, and message caching so previous chats render immediately on app reopen and refresh quietly.
-- Removed the heavy embedded message join from the DM index and fetch recent messages without the per row profile join that was timing out.
-- Kept the entry loading screen focused on DM and server indexes while channel and DM histories warm in the background.
+- Removed embedded message/profile joins from the DM index and history paths; DM and server histories now read a bounded latest-30 window and batch-load sender profiles to reduce statement timeouts.
+- Deduplicated concurrent history requests and kept the entry loading screen focused on indexes while DM and channel histories warm in the background.
 
 ## 2026-12-10 — Calling foundation
 

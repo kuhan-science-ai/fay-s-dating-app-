@@ -52,6 +52,14 @@ type GeneralServer = { id: string; name: string; memberCount: number; channels: 
 const chatCacheKey = (userId: string, kind: string, id = 'index') => `slixer-chat-cache-v2:${userId}:${kind}:${id}`;
 const readChatCache = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const writeChatCache = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional cache when storage is full. */ } };
+const historyRequests = new Map<string, Promise<GeneralMessage[]>>();
+const loadHistoryOnce = (key: string, load: () => Promise<GeneralMessage[]>) => {
+  const existing = historyRequests.get(key);
+  if (existing) return existing;
+  const request = load().finally(() => historyRequests.delete(key));
+  historyRequests.set(key, request);
+  return request;
+};
 
 const upsertMessage = (messages: GeneralMessage[], next: GeneralMessage) => [
   ...messages.filter((message) => message.id !== next.id && (!next.clientRequestId || message.clientRequestId !== next.clientRequestId)),
@@ -261,14 +269,16 @@ export const GeneralSandbox: React.FC = () => {
         const jobs: Array<() => Promise<void>> = [];
         conversationRows.forEach((conversation) => jobs.push(async () => {
           try {
-            const { messages } = await chatApi.messages(conversation.id);
+            const messages = await loadHistoryOnce(`${initialUserId}:dm:${conversation.id}`, async () => (await chatApi.messages(conversation.id)).messages);
             if (!alive) return;
             setDmMessageCache((cache) => { const next = { ...cache, [conversation.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'dm-messages'), next); return next; });
+            const lastMessage = messages[messages.length - 1];
+            if (lastMessage) setConversations((items) => items.map((item) => item.id === conversation.id ? { ...item, lastMessage } : item));
           } catch { /* Keep a slow DM from delaying other chats. */ }
         }));
         serverRows.forEach((server) => server.channels.forEach((channel) => jobs.push(async () => {
           try {
-            const { messages } = await chatApi.channelMessages(channel.id);
+            const messages = await loadHistoryOnce(`${initialUserId}:channel:${channel.id}`, async () => (await chatApi.channelMessages(channel.id)).messages);
             if (!alive) return;
             setChannelMessages((cache) => { const next = { ...cache, [channel.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'channel-messages'), next); return next; });
           } catch { /* Keep a slow channel from delaying other chats. */ }
@@ -287,6 +297,26 @@ export const GeneralSandbox: React.FC = () => {
         mergeConversations(conversationResult.conversations);
         setServers(serverResult.servers);
         writeChatCache(chatCacheKey(initialUserId, 'servers'), serverResult.servers);
+        const refreshJobs: Array<() => Promise<void>> = [];
+        conversationResult.conversations.forEach((conversation) => refreshJobs.push(async () => {
+          try {
+            const messages = await loadHistoryOnce(`${initialUserId}:dm:${conversation.id}`, async () => (await chatApi.messages(conversation.id)).messages);
+            if (alive) {
+              setDmMessageCache((cache) => ({ ...cache, [conversation.id]: messages }));
+              const lastMessage = messages[messages.length - 1];
+              if (lastMessage) setConversations((items) => items.map((item) => item.id === conversation.id ? { ...item, lastMessage } : item));
+            }
+          } catch { /* Existing cached history remains available offline. */ }
+        }));
+        serverResult.servers.forEach((server) => server.channels.forEach((channel) => refreshJobs.push(async () => {
+          try {
+            const messages = await loadHistoryOnce(`${initialUserId}:channel:${channel.id}`, async () => (await chatApi.channelMessages(channel.id)).messages);
+            if (alive) setChannelMessages((cache) => ({ ...cache, [channel.id]: messages }));
+          } catch { /* Existing cached history remains available offline. */ }
+        })));
+        void (async () => {
+          for (let index = 0; index < refreshJobs.length; index += 3) await Promise.all(refreshJobs.slice(index, index + 3).map((job) => job()));
+        })();
       }).catch(() => undefined);
     } else void loadIndexes();
     return () => { alive = false; };
@@ -351,6 +381,10 @@ export const GeneralSandbox: React.FC = () => {
               const msg = { ...data.message, clientRequestId: data.clientRequestId || data.message.clientRequestId } as GeneralMessage;
               if (activeChat?.kind === 'dm' && msg.conversationId === activeChat.id) setDmMessages((old) => upsertMessage(old, msg));
               if (activeChat?.kind === 'channel' && msg.conversationId === activeChat.id) setChannelMessages((old) => ({ ...old, [activeChat.id]: upsertMessage(old[activeChat.id] || [], msg) }));
+              if (msg.conversationId !== 'global') {
+                setDmMessageCache((all) => all[msg.conversationId] ? { ...all, [msg.conversationId]: upsertMessage(all[msg.conversationId], msg) } : all);
+                setChannelMessages((all) => all[msg.conversationId] ? { ...all, [msg.conversationId]: upsertMessage(all[msg.conversationId], msg) } : all);
+              }
               if (activeChat?.kind === 'global' && msg.conversationId === 'global') setGlobalMessages((old) => upsertMessage(old, msg));
               if (msg.conversationId !== 'global') setConversations((old) => old.map((item) => item.id === msg.conversationId ? { ...item, lastMessage: msg } : item));
             }
@@ -380,12 +414,12 @@ export const GeneralSandbox: React.FC = () => {
     if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) {
       const cached = dmMessageCache[activeChat.id] || generalService.getMessages(activeChat.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[activeChat.id] || [];
       setDmMessages(cached);
-      chatApi.messages(activeChat.id).then(({ messages }) => { if (current) { setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); setDmMessageCache((all) => ({ ...all, [activeChat.id]: messages })); } }).catch((error) => { if (current && !cached.length) setChatError(error.message); });
+      if (!cached.length) loadHistoryOnce(`${initialUserId}:dm:${activeChat.id}`, async () => (await chatApi.messages(activeChat.id)).messages).then((messages) => { if (current) { setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); setDmMessageCache((all) => ({ ...all, [activeChat.id]: messages })); } }).catch((error) => { if (current) setChatError(error.message); });
     }
     if (activeChat.kind === 'channel') {
       const cached = channelMessages[activeChat.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[activeChat.id] || [];
       if (!channelMessages[activeChat.id]) setChannelMessages((all) => ({ ...all, [activeChat.id]: cached }));
-      chatApi.channelMessages(activeChat.id).then(({ messages }) => { if (current) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current && !cached.length) setChatError(error.message); });
+      if (!cached.length) loadHistoryOnce(`${initialUserId}:channel:${activeChat.id}`, async () => (await chatApi.channelMessages(activeChat.id)).messages).then((messages) => { if (current) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current) setChatError(error.message); });
     }
     if (activeChat.kind === 'global') chatApi.globalMessages().then(({ messages }) => { if (current) setGlobalMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); }).catch((error) => { if (current) setChatError(error.message); });
     return () => { current = false; };
