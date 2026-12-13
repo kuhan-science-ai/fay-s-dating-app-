@@ -49,9 +49,9 @@ type ActiveChat =
 
 type GeneralServer = { id: string; name: string; memberCount: number; channels: Array<{ id: string; name: string; isPending?: boolean }>; isPending?: boolean };
 
-const sessionChatKey = (userId: string, kind: string, id = 'index') => `slixer-chat-session-v1:${userId}:${kind}:${id}`;
-const readChatSession = <T,>(key: string, fallback: T): T => { try { return JSON.parse(sessionStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
-const writeChatSession = (key: string, value: unknown) => { try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional session cache. */ } };
+const chatCacheKey = (userId: string, kind: string, id = 'index') => `slixer-chat-cache-v2:${userId}:${kind}:${id}`;
+const readChatCache = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
+const writeChatCache = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Optional cache when storage is full. */ } };
 
 const upsertMessage = (messages: GeneralMessage[], next: GeneralMessage) => [
   ...messages.filter((message) => message.id !== next.id && (!next.clientRequestId || message.clientRequestId !== next.clientRequestId)),
@@ -71,11 +71,11 @@ export const GeneralSandbox: React.FC = () => {
   const initialUserId = localStorage.getItem('slixer_auth_active') || '';
   const [navMode, setNavMode] = useState<NavMode>('dms');
   const [profile, setProfile] = useState<GeneralUserProfile>(() => generalService.getProfile());
-  const [conversations, setConversations] = useState<GeneralConversation[]>(() => readChatSession(sessionChatKey(initialUserId, 'conversations'), generalService.getConversations()));
+  const [conversations, setConversations] = useState<GeneralConversation[]>(() => readChatCache(chatCacheKey(initialUserId, 'conversations'), generalService.getConversations()));
   const [activeChat, setActiveChat] = useState<ActiveChat | null>(null);
   const [dmMessages, setDmMessages] = useState<GeneralMessage[]>([]);
   const [globalMessages, setGlobalMessages] = useState<GeneralMessage[]>([]);
-  const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>(() => readChatSession(sessionChatKey(initialUserId, 'channel-messages'), {}));
+  const [channelMessages, setChannelMessages] = useState<Record<string, GeneralMessage[]>>(() => readChatCache(chatCacheKey(initialUserId, 'channel-messages'), {}));
   const [inputText, setInputText] = useState('');
   const [replyTo, setReplyTo] = useState<ReplyPreviewData | null>(null);
   const [swipeState, setSwipeState] = useState<{ id: string; offset: number } | null>(null);
@@ -93,9 +93,9 @@ export const GeneralSandbox: React.FC = () => {
   const [showAddFriendsModal, setShowAddFriendsModal] = useState(false);
   const [friendSearchQuery, setFriendSearchQuery] = useState('');
   const [friendSearchResults, setFriendSearchResults] = useState<GeneralUserProfile[]>([]);
-  const [servers, setServers] = useState<GeneralServer[]>(() => readChatSession(sessionChatKey(initialUserId, 'servers'), []));
-  const [dmMessageCache, setDmMessageCache] = useState<Record<string, GeneralMessage[]>>(() => readChatSession(sessionChatKey(initialUserId, 'dm-messages'), {}));
-  const [startupLoading, setStartupLoading] = useState(() => sessionStorage.getItem(sessionChatKey(initialUserId, 'warmed')) !== 'true');
+  const [servers, setServers] = useState<GeneralServer[]>(() => readChatCache(chatCacheKey(initialUserId, 'servers'), []));
+  const [dmMessageCache, setDmMessageCache] = useState<Record<string, GeneralMessage[]>>(() => readChatCache(chatCacheKey(initialUserId, 'dm-messages'), {}));
+  const [startupLoading, setStartupLoading] = useState(() => !localStorage.getItem(chatCacheKey(initialUserId, 'warmed')) && !localStorage.getItem(chatCacheKey(initialUserId, 'conversations')) && !localStorage.getItem(chatCacheKey(initialUserId, 'servers')));
   const [showCreateServer, setShowCreateServer] = useState(false);
   const [showServerDirectory, setShowServerDirectory] = useState(false);
   const [showServerActions, setShowServerActions] = useState(false);
@@ -242,13 +242,13 @@ export const GeneralSandbox: React.FC = () => {
 
   useEffect(() => {
     let alive = true;
-    const warmedKey = sessionChatKey(initialUserId, 'warmed');
+    const warmedKey = chatCacheKey(initialUserId, 'warmed');
     const mergeConversations = (rows: Array<Omit<GeneralConversation, 'type' | 'unreadCount'>>) => setConversations((old) => {
       const normalized = rows.map((row) => ({ ...row, type: 'dm' as const, unreadCount: 0 }));
       const ids = new Set(normalized.map((item) => item.id));
       const merged = [...normalized.map((item) => ({ ...old.find((entry) => entry.id === item.id), ...item })), ...old.filter((item) => !ids.has(item.id))];
       generalService.saveConversations(merged);
-      writeChatSession(sessionChatKey(initialUserId, 'conversations'), merged);
+      writeChatCache(chatCacheKey(initialUserId, 'conversations'), merged);
       return merged;
     });
     const loadIndexes = async () => {
@@ -257,44 +257,44 @@ export const GeneralSandbox: React.FC = () => {
         if (!alive) return;
         mergeConversations(conversationRows);
         setServers(serverRows);
-        writeChatSession(sessionChatKey(initialUserId, 'servers'), serverRows);
+        writeChatCache(chatCacheKey(initialUserId, 'servers'), serverRows);
         const jobs: Array<() => Promise<void>> = [];
         conversationRows.forEach((conversation) => jobs.push(async () => {
           try {
             const { messages } = await chatApi.messages(conversation.id);
             if (!alive) return;
-            setDmMessageCache((cache) => { const next = { ...cache, [conversation.id]: messages }; writeChatSession(sessionChatKey(initialUserId, 'dm-messages'), next); return next; });
+            setDmMessageCache((cache) => { const next = { ...cache, [conversation.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'dm-messages'), next); return next; });
           } catch { /* Keep a slow DM from delaying other chats. */ }
         }));
         serverRows.forEach((server) => server.channels.forEach((channel) => jobs.push(async () => {
           try {
             const { messages } = await chatApi.channelMessages(channel.id);
             if (!alive) return;
-            setChannelMessages((cache) => { const next = { ...cache, [channel.id]: messages }; writeChatSession(sessionChatKey(initialUserId, 'channel-messages'), next); return next; });
+            setChannelMessages((cache) => { const next = { ...cache, [channel.id]: messages }; writeChatCache(chatCacheKey(initialUserId, 'channel-messages'), next); return next; });
           } catch { /* Keep a slow channel from delaying other chats. */ }
         })));
-        try { sessionStorage.setItem(warmedKey, 'true'); } catch { /* Optional session marker. */ }
+        try { localStorage.setItem(warmedKey, 'true'); } catch { /* Optional cache marker. */ }
         setStartupLoading(false);
         for (let index = 0; index < jobs.length; index += 3) await Promise.all(jobs.slice(index, index + 3).map((job) => job()));
       } catch (error) {
         if (alive) setChatError(error instanceof Error ? error.message : 'Could not load messages and servers.');
       } finally { if (alive) setStartupLoading(false); }
     };
-    if (sessionStorage.getItem(warmedKey) === 'true') {
+    if (localStorage.getItem(warmedKey) === 'true') {
       setStartupLoading(false);
       void Promise.all([chatApi.conversations(), chatApi.servers()]).then(([conversationResult, serverResult]) => {
         if (!alive) return;
         mergeConversations(conversationResult.conversations);
         setServers(serverResult.servers);
-        writeChatSession(sessionChatKey(initialUserId, 'servers'), serverResult.servers);
+        writeChatCache(chatCacheKey(initialUserId, 'servers'), serverResult.servers);
       }).catch(() => undefined);
     } else void loadIndexes();
     return () => { alive = false; };
   }, [initialUserId]);
-  useEffect(() => { writeChatSession(sessionChatKey(initialUserId, 'conversations'), conversations); generalService.saveConversations(conversations); }, [conversations, initialUserId]);
-  useEffect(() => { writeChatSession(sessionChatKey(initialUserId, 'servers'), servers); }, [servers, initialUserId]);
-  useEffect(() => { writeChatSession(sessionChatKey(initialUserId, 'dm-messages'), dmMessageCache); }, [dmMessageCache, initialUserId]);
-  useEffect(() => { writeChatSession(sessionChatKey(initialUserId, 'channel-messages'), channelMessages); }, [channelMessages, initialUserId]);
+  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'conversations'), conversations); generalService.saveConversations(conversations); }, [conversations, initialUserId]);
+  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'servers'), servers); }, [servers, initialUserId]);
+  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'dm-messages'), dmMessageCache); }, [dmMessageCache, initialUserId]);
+  useEffect(() => { writeChatCache(chatCacheKey(initialUserId, 'channel-messages'), channelMessages); }, [channelMessages, initialUserId]);
   useEffect(() => {
     if (activeChat?.kind === 'dm' && !activeChat.id.startsWith('pending:') && dmMessages.length) setDmMessageCache((all) => ({ ...all, [activeChat.id]: dmMessages }));
   }, [dmMessages, activeChat?.id, activeChat?.kind]);
@@ -378,12 +378,12 @@ export const GeneralSandbox: React.FC = () => {
     if (!activeChat) return;
     let current = true;
     if (activeChat.kind === 'dm' && !activeChat.id.startsWith('pending:')) {
-      const cached = dmMessageCache[activeChat.id] || readChatSession<GeneralMessage[]>(sessionChatKey(initialUserId, 'dm-messages', activeChat.id), []);
+      const cached = dmMessageCache[activeChat.id] || generalService.getMessages(activeChat.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[activeChat.id] || [];
       setDmMessages(cached);
       chatApi.messages(activeChat.id).then(({ messages }) => { if (current) { setDmMessages((old) => [...messages, ...old.filter((message) => message.isPending)]); setDmMessageCache((all) => ({ ...all, [activeChat.id]: messages })); } }).catch((error) => { if (current && !cached.length) setChatError(error.message); });
     }
     if (activeChat.kind === 'channel') {
-      const cached = channelMessages[activeChat.id] || readChatSession<Record<string, GeneralMessage[]>>(sessionChatKey(initialUserId, 'channel-messages'), {})[activeChat.id] || [];
+      const cached = channelMessages[activeChat.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[activeChat.id] || [];
       if (!channelMessages[activeChat.id]) setChannelMessages((all) => ({ ...all, [activeChat.id]: cached }));
       chatApi.channelMessages(activeChat.id).then(({ messages }) => { if (current) setChannelMessages((old) => ({ ...old, [activeChat.id]: [...messages, ...(old[activeChat.id] || []).filter((message) => message.isPending)] })); }).catch((error) => { if (current && !cached.length) setChatError(error.message); });
     }
@@ -637,13 +637,13 @@ export const GeneralSandbox: React.FC = () => {
           <header className="slixer-panel-header"><h1>{navMode === 'dms' ? 'Messages' : currentServer?.name ?? 'Server'}</h1></header>
           <div className="slixer-nav-content">
             {navMode === 'dms' ? sortedConversations.map((conv) => (
-              <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => { setDmMessages(dmMessageCache[conv.id] || readChatSession<GeneralMessage[]>(sessionChatKey(initialUserId, 'dm-messages', conv.id), [])); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}>
+              <button key={conv.id} type="button" className={`slixer-nav-row ${activeChat.id === conv.id ? 'active' : ''}`} onClick={() => { setDmMessages(dmMessageCache[conv.id] || generalService.getMessages(conv.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[conv.id] || []); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}>
                 <ProfileAvatar name={conv.title} user={{ avatar_url: conv.avatarUrl }} size={32} />
                 <div className="slixer-row-copy"><strong>{conv.title}</strong><span>{conv.lastMessage?.content ?? conv.subtitle ?? 'Tap to chat'}</span></div>
                 <span className="slixer-row-time">{conv.lastMessage ? new Date(conv.lastMessage.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''}</span>
               </button>
             )) : currentServer?.channels.map((channel) => (
-              <button key={channel.id} type="button" className="slixer-nav-row" onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatSession<Record<string, GeneralMessage[]>>(sessionChatKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}><Hash size={18} /><div className="slixer-row-copy"><strong>{channel.name}</strong></div></button>
+              <button key={channel.id} type="button" className="slixer-nav-row" onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}><Hash size={18} /><div className="slixer-row-copy"><strong>{channel.name}</strong></div></button>
             ))}
           </div>
           <footer className="slixer-user-bar">
@@ -926,7 +926,7 @@ export const GeneralSandbox: React.FC = () => {
                     <button
                       type="button"
                       style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
-                      onClick={() => { setDmMessages(dmMessageCache[conv.id] || readChatSession<GeneralMessage[]>(sessionChatKey(initialUserId, 'dm-messages', conv.id), [])); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
+                      onClick={() => { setDmMessages(dmMessageCache[conv.id] || generalService.getMessages(conv.id) || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'dm-messages'), {})[conv.id] || []); setActiveChat({ kind: 'dm', id: conv.id, title: conv.title }); }}
                     >
                       <ProfileAvatar name={conv.title} size={34} />
                       <div className="slixer-row-copy">
@@ -953,7 +953,7 @@ export const GeneralSandbox: React.FC = () => {
                     type="button"
                     className="slixer-nav-row"
                     disabled={channel.isPending}
-                    onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatSession<Record<string, GeneralMessage[]>>(sessionChatKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}
+                    onClick={() => { setChannelMessages((all) => ({ ...all, [channel.id]: all[channel.id] || readChatCache<Record<string, GeneralMessage[]>>(chatCacheKey(initialUserId, 'channel-messages'), {})[channel.id] || [] })); setActiveChat({ kind: 'channel', id: channel.id, title: channel.name }); }}
                   >
                     <Hash size={20} />
                     <div className="slixer-row-copy">

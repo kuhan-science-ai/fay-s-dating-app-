@@ -2,7 +2,7 @@
 
 ## 2026-12-13 — Chat startup and history loading
 
-- Added session scoped DM, server, and message caching so chat lists appear on app entry and previously loaded chats open immediately.
+- Added persistent, user scoped DM, server, and message caching so previous chats render immediately on app reopen and refresh quietly.
 - Removed the heavy embedded message join from the DM index and fetch recent messages without the per row profile join that was timing out.
 - Kept the entry loading screen focused on DM and server indexes while channel and DM histories warm in the background.
 
